@@ -10,7 +10,7 @@
 
 **A Rust-native local development environment orchestrator (CLI + TUI) unifying host processes, Docker containers, DAG dependency scheduling, and OS-level process tree hygiene.**
 
-[![Rust](https://img.shields.io/badge/Rust-Edition%202021%2F2024-orange?logo=rust)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-Edition%202021-orange?logo=rust)](https://www.rust-lang.org/)
 [![Async Runtime](https://img.shields.io/badge/Tokio-Multi--Threaded-blue)](https://tokio.rs/)
 [![Terminal UI](https://img.shields.io/badge/TUI-Ratatui%20%2B%20Crossterm-green)](https://ratatui.rs/)
 [![Docker Engine](https://img.shields.io/badge/Docker-Bollard%20API-2496ED?logo=docker)](https://github.com/fussybeaver/bollard)
@@ -181,21 +181,13 @@ services:
 
 ```text
 crates/
-├── anvil-cli       # Clap CLI router (up, down, ps, logs, secret, doctor), RAII terminal guard & E2E tests
+├── anvil-cli       # Clap CLI router (up, down, ps, logs, secret, doctor) & RAII terminal guard
 ├── anvil-core      # YAML schema, DAG scheduler, ServiceState machine, probes, Orchestrator, log ring & persistence
 ├── anvil-runtime   # RuntimeExecutor implementations (Native tokio::process + Bollard Docker / Compose)
 ├── anvil-sys       # Unix PGID, Win32 Job Objects (RAII), port inspection, PID-reuse-safe orphan reaper
 ├── anvil-secret    # OS Keychain + Argon2id/AES-256-GCM fallback vault + Zeroizing placeholder resolver
 └── anvil-tui       # Ratatui 60 FPS terminal workbench, ANSI log pane, topology tree & interactive modals
 ```
-
-### Development Roadmap
-
-- [x] **Milestone 1**: Cargo Workspace setup, `anvil-secret` vault/resolver, `anvil.yaml` parser/validator, DAG scheduler & `ServiceState`
-- [x] **Milestone 2**: `anvil-sys` cross-platform process tree destruction, port conflict inspector & orphan reaper
-- [x] **Milestone 3**: `anvil-runtime` Native + Bollard Docker executors & multi-modal readiness probes
-- [x] **Milestone 4**: `anvil-core` event-driven `Orchestrator` Actor, 16ms batched log ring buffer & crash persistence
-- [x] **Milestone 5**: `anvil-tui` 60 FPS workbench & `anvil-cli` full command suite (`up`, `down`, `ps`, `logs`, `secret`, `doctor`, E2E tests)
 
 ### Verification
 
@@ -388,21 +380,13 @@ services:
 
 ```text
 crates/
-├── anvil-cli       # Clap 命令行路由 (up, down, ps, logs, secret, doctor)、终端 Panic 恢复与端到端测试
+├── anvil-cli       # Clap 命令行路由 (up, down, ps, logs, secret, doctor) 与终端 Panic 恢复
 ├── anvil-core      # YAML 协议校验、DAG 调度器、ServiceState 状态机、就绪探针、Orchestrator Actor 与持久化
 ├── anvil-runtime   # RuntimeExecutor 混合执行器实现 (tokio::process 原生进程 + Bollard Docker / Compose)
 ├── anvil-sys       # Unix 进程组、Win32 Job Object (RAII)、两阶段端口反查、PID 时间戳防误杀回收器
 ├── anvil-secret    # OS 钥匙串 + Argon2id/AES-256-GCM 加密回退 Vault + Zeroizing 占位符解析器
 └── anvil-tui       # Ratatui 60 FPS 终端交互工作台、ANSI 日志视图、拓扑树与端口冲突/崩溃弹窗
 ```
-
-### 开发路线图
-
-- [x] **Milestone 1**：Cargo Workspace 骨架、`anvil-secret` 安全凭证库、`anvil.yaml` 校验器、DAG 拓扑调度器与 `ServiceState`
-- [x] **Milestone 2**：`anvil-sys` 跨平台进程树彻底销毁、两阶段端口反查与残留进程回收器
-- [x] **Milestone 3**：`anvil-runtime` 原生与 Bollard Docker 执行器、四模态就绪探针
-- [x] **Milestone 4**：`anvil-core` 事件驱动 `Orchestrator` Actor、16ms 批聚合环形日志缓存与 Crash 上下文落盘
-- [x] **Milestone 5**：`anvil-tui` 60 FPS 工作台与 `anvil-cli` 全子命令交付（含端到端生命周期集成测试）
 
 ### 验证命令
 

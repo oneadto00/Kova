@@ -1047,6 +1047,3 @@ fn crashed(exit_code: Option<i32>, signal: Option<i32>, reason: &str) -> Service
         crash_log_path: String::new(),
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,0 +1,178 @@
+{
+  "id": "kova-dev-utils",
+  "name": "软件工程通用工具",
+  "version": "1.0.0",
+  "description": "跨平台研发常用工具集：编解码、JWT 结构解析、时间戳互转、JSON/哈希分析、端口占用查询与研发环境体检",
+  "icon": "wrench",
+  "ui": "declarative",
+  "author": "Kova",
+  "scope": "both",
+  "category": "software",
+  "os": [],
+  "match": {
+    "anyFiles": [
+      "package.json",
+      "Cargo.toml",
+      "pyproject.toml",
+      "requirements.txt",
+      "go.mod",
+      "pom.xml",
+      "build.gradle",
+      "build.gradle.kts",
+      "CMakeLists.txt",
+      "Makefile",
+      "Dockerfile",
+      "compose.yaml",
+      "docker-compose.yml",
+      "tsconfig.json",
+      "vite.config.ts",
+      "vite.config.js",
+      "next.config.mjs",
+      "next.config.js",
+      "Gemfile",
+      "composer.json"
+    ],
+    "anyDirs": ["src", "crates", "cmd", "packages", "app"],
+    "allowManualEnable": true,
+    "alwaysShow": false
+  },
+  "entry": "index.js",
+  "actions": [
+    {
+      "id": "codec",
+      "label": "编解码工具",
+      "description": "支持 Base64 / URL / Unicode (\\uXXXX) 双向编解码，完整支持 UTF-8 中文",
+      "group": "编解码与数据",
+      "kind": "script",
+      "handler": "codec",
+      "recordActivity": false,
+      "inputs": [
+        {
+          "name": "mode",
+          "label": "转换模式",
+          "type": "select",
+          "required": true,
+          "defaultValue": "base64-encode",
+          "options": [
+            { "label": "Base64 编码", "value": "base64-encode" },
+            { "label": "Base64 解码", "value": "base64-decode" },
+            { "label": "URL 编码 (encodeURIComponent)", "value": "url-encode" },
+            { "label": "URL 解码 (decodeURIComponent)", "value": "url-decode" },
+            { "label": "Unicode 转义 (\\uXXXX)", "value": "unicode-encode" },
+            { "label": "Unicode 反转义", "value": "unicode-decode" }
+          ]
+        },
+        {
+          "name": "text",
+          "label": "输入内容",
+          "type": "textarea",
+          "required": true,
+          "placeholder": "粘贴待编码或解码的文本..."
+        }
+      ]
+    },
+    {
+      "id": "jwt-decode",
+      "label": "JWT 结构解码（无密钥）",
+      "description": "离线解析 JWT Header 与 Payload，并校验 exp / iat / nbf 时间声明",
+      "group": "编解码与数据",
+      "kind": "script",
+      "handler": "jwtDecode",
+      "recordActivity": false,
+      "inputs": [
+        {
+          "name": "token",
+          "label": "JWT Token",
+          "type": "textarea",
+          "required": true,
+          "placeholder": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+        }
+      ]
+    },
+    {
+      "id": "timestamp",
+      "label": "时间戳 ⇄ 日期互转",
+      "description": "将秒/毫秒 Unix 时间戳或日期字符串互转；留空则输出当前时刻",
+      "group": "编解码与数据",
+      "kind": "script",
+      "handler": "timestamp",
+      "recordActivity": false,
+      "inputs": [
+        {
+          "name": "value",
+          "label": "时间戳或日期字符串（可选）",
+          "type": "text",
+          "required": false,
+          "placeholder": "留空取当前时间，例如 1700000000 或 2026-11-27 20:00:00"
+        }
+      ]
+    },
+    {
+      "id": "hash-json",
+      "label": "JSON 校验格式化与字符串哈希",
+      "description": "JSON 格式化/压缩与键统计，或计算纯文本 SHA-256 / CRC32 / FNV-1a 摘要",
+      "group": "编解码与数据",
+      "kind": "script",
+      "handler": "hashJson",
+      "recordActivity": false,
+      "inputs": [
+        {
+          "name": "mode",
+          "label": "分析模式",
+          "type": "select",
+          "required": true,
+          "defaultValue": "json-format",
+          "options": [
+            { "label": "JSON 格式化与键统计", "value": "json-format" },
+            { "label": "JSON 校验与压缩", "value": "json-minify" },
+            { "label": "计算字符串哈希 (SHA-256 / CRC32 / FNV-1a)", "value": "hash" }
+          ]
+        },
+        {
+          "name": "content",
+          "label": "JSON 或原始文本",
+          "type": "textarea",
+          "required": true,
+          "placeholder": "输入 JSON 或待计算哈希的文本..."
+        }
+      ]
+    },
+    {
+      "id": "port-inspect",
+      "label": "本机端口占用查询",
+      "description": "按当前操作系统自动调用 lsof / ss / netstat 检查 TCP 监听端口占用",
+      "group": "系统与网络",
+      "kind": "script",
+      "handler": "portInspect",
+      "recordActivity": true,
+      "inputs": [
+        {
+          "name": "port",
+          "label": "过滤端口号（留空查看全部监听端口）",
+          "type": "text",
+          "required": false,
+          "placeholder": "例如 3000、5173、8080"
+        }
+      ]
+    },
+    {
+      "id": "env-check",
+      "label": "本机研发环境体检",
+      "description": "快速探测当前系统已安装的常用软件工程、文档与硬件工具链版本",
+      "group": "系统与网络",
+      "kind": "script",
+      "handler": "envCheck",
+      "recordActivity": true,
+      "inputs": [
+        {
+          "name": "profile",
+          "label": "体检范围",
+          "type": "dynamicSelect",
+          "required": false,
+          "defaultValue": "all",
+          "optionsQuery": "envProfiles"
+        }
+      ]
+    }
+  ]
+}

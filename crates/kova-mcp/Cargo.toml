@@ -1,0 +1,18 @@
+[package]
+name = "kova-mcp"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "kova-mcp"
+path = "src/main.rs"
+
+[dependencies]
+kova-kernel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+toml.workspace = true

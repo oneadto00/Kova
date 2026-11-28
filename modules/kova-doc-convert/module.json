@@ -1,0 +1,238 @@
+{
+  "id": "kova-doc-convert",
+  "name": "文档格式转换与结构化转译",
+  "version": "1.0.0",
+  "description": "零依赖将 JSON / YAML / TOML / CSV / SQL DDL / OpenAPI 转译为 Markdown、Word (.docx) 与独立 HTML 报告，并支持 OS 感知文档批量格式互转",
+  "icon": "file-text",
+  "ui": "declarative",
+  "author": "Kova",
+  "scope": "both",
+  "category": "office-docs",
+  "os": [],
+  "match": {
+    "anyDirs": ["docs", "doc", "notes", "documents", "manuscript", "schemas", "openapi"],
+    "anyFiles": [
+      "openapi.json",
+      "openapi.yaml",
+      "swagger.json",
+      "swagger.yaml",
+      "schema.sql",
+      "book.toml",
+      "mkdocs.yml",
+      "docusaurus.config.js",
+      "docusaurus.config.ts"
+    ],
+    "anyExtensions": [
+      "docx",
+      "doc",
+      "xlsx",
+      "xls",
+      "pptx",
+      "ppt",
+      "rtf",
+      "odt",
+      "typ",
+      "tex",
+      "rst",
+      "adoc",
+      "epub",
+      "csv",
+      "tsv",
+      "sql"
+    ],
+    "allowManualEnable": true,
+    "alwaysShow": false
+  },
+  "entry": "index.js",
+  "actions": [
+    {
+      "id": "transpile-file",
+      "label": "结构化文件转译为可读文档",
+      "description": "纯 Rust 零依赖引擎：将 JSON / YAML / TOML / CSV / SQL DDL / OpenAPI 转译为 Markdown / Word (.docx) / HTML，或执行结构化互转",
+      "group": "结构化数据转译（零外部依赖）",
+      "kind": "script",
+      "handler": "transpileFile",
+      "recordActivity": true,
+      "inputs": [
+        {
+          "name": "inputPath",
+          "label": "源数据文件",
+          "type": "file",
+          "required": true,
+          "placeholder": "选择 .json / .yaml / .toml / .csv / .sql / .md 文件",
+          "filters": [
+            {
+              "name": "结构化与文档数据",
+              "extensions": ["json", "jsonc", "yaml", "yml", "toml", "csv", "tsv", "sql", "md"]
+            }
+          ]
+        },
+        {
+          "name": "targetFormat",
+          "label": "目标输出格式",
+          "type": "select",
+          "required": true,
+          "defaultValue": "markdown",
+          "options": [
+            { "label": "Markdown 文档 (.md)", "value": "markdown" },
+            { "label": "Word 文档 (.docx · 零依赖生成)", "value": "docx" },
+            { "label": "独立 HTML 报告 (.html)", "value": "html" },
+            { "label": "JSON (.json)", "value": "json" },
+            { "label": "YAML (.yaml)", "value": "yaml" },
+            { "label": "TOML (.toml)", "value": "toml" },
+            { "label": "CSV 表格 (.csv)", "value": "csv" }
+          ]
+        },
+        {
+          "name": "outputPath",
+          "label": "输出文件路径（留空自动生成在源文件同目录）",
+          "type": "text",
+          "required": false,
+          "placeholder": "例如 /path/to/report.docx（留空按目标格式自动命名）"
+        },
+        {
+          "name": "title",
+          "label": "文档标题（可选）",
+          "type": "text",
+          "required": false,
+          "placeholder": "留空默认使用源文件名"
+        },
+        {
+          "name": "overwrite",
+          "label": "目标文件已存在时允许覆盖",
+          "type": "boolean",
+          "required": false,
+          "defaultValue": false
+        }
+      ]
+    },
+    {
+      "id": "transpile-text",
+      "label": "粘贴文本即时转译预览",
+      "description": "无需保存中间文件，直接将 JSON / YAML / CSV / SQL DDL / OpenAPI 片段转译为 Markdown 预览卡片或导出文档",
+      "group": "结构化数据转译（零外部依赖）",
+      "kind": "script",
+      "handler": "transpileText",
+      "recordActivity": false,
+      "inputs": [
+        {
+          "name": "inputFormat",
+          "label": "输入格式",
+          "type": "select",
+          "required": true,
+          "defaultValue": "auto",
+          "options": [
+            { "label": "自动识别", "value": "auto" },
+            { "label": "JSON", "value": "json" },
+            { "label": "YAML", "value": "yaml" },
+            { "label": "TOML", "value": "toml" },
+            { "label": "CSV", "value": "csv" },
+            { "label": "SQL DDL (CREATE TABLE)", "value": "sql" },
+            { "label": "OpenAPI 3.x", "value": "openapi" }
+          ]
+        },
+        {
+          "name": "targetFormat",
+          "label": "输出格式",
+          "type": "select",
+          "required": true,
+          "defaultValue": "markdown",
+          "options": [
+            { "label": "Markdown 预览 (.md)", "value": "markdown" },
+            { "label": "独立 HTML (.html)", "value": "html" },
+            { "label": "Word 文档 (.docx · 需填输出路径)", "value": "docx" },
+            { "label": "JSON", "value": "json" },
+            { "label": "YAML", "value": "yaml" },
+            { "label": "TOML", "value": "toml" },
+            { "label": "CSV", "value": "csv" }
+          ]
+        },
+        {
+          "name": "title",
+          "label": "文档标题（可选）",
+          "type": "text",
+          "required": false,
+          "placeholder": "例如：用户表数据字典 / 接口设计说明"
+        },
+        {
+          "name": "inputText",
+          "label": "源结构化内容",
+          "type": "textarea",
+          "required": true,
+          "placeholder": "粘贴 JSON、YAML、CSV 或 CREATE TABLE SQL..."
+        },
+        {
+          "name": "outputPath",
+          "label": "可选保存路径（导出 .docx 时必填）",
+          "type": "text",
+          "required": false,
+          "placeholder": "留空则仅在下方预览卡片展示结果"
+        },
+        {
+          "name": "overwrite",
+          "label": "目标文件已存在时允许覆盖",
+          "type": "boolean",
+          "required": false,
+          "defaultValue": false
+        }
+      ]
+    },
+    {
+      "id": "convert-batch",
+      "label": "文档批量格式转换",
+      "description": "按当前系统自动调度内置引擎、textutil、Pandoc、Typst 或 LibreOffice 执行原子安全转换",
+      "group": "文档批量转换",
+      "kind": "script",
+      "handler": "convertBatch",
+      "recordActivity": true,
+      "inputs": [
+        {
+          "name": "inputPaths",
+          "label": "待转换文件列表（支持多选）",
+          "type": "files",
+          "required": true,
+          "placeholder": "添加一个或多个文档/结构化文件"
+        },
+        {
+          "name": "targetFormat",
+          "label": "目标格式",
+          "type": "select",
+          "required": true,
+          "defaultValue": "docx",
+          "options": [
+            { "label": "Word (.docx)", "value": "docx" },
+            { "label": "Markdown (.md)", "value": "md" },
+            { "label": "HTML (.html)", "value": "html" },
+            { "label": "PDF (.pdf · 需 Typst/LibreOffice)", "value": "pdf" },
+            { "label": "纯文本 (.txt)", "value": "txt" },
+            { "label": "RTF (.rtf)", "value": "rtf" }
+          ]
+        },
+        {
+          "name": "outputDir",
+          "label": "输出目录（留空则输出至各源文件所在目录）",
+          "type": "dir",
+          "required": false,
+          "placeholder": "选择统一输出目录（可选）"
+        },
+        {
+          "name": "overwrite",
+          "label": "目标文件已存在时允许覆盖",
+          "type": "boolean",
+          "required": false,
+          "defaultValue": false
+        }
+      ]
+    },
+    {
+      "id": "detect-toolchains",
+      "label": "检测当前系统文档转换工具链",
+      "description": "探测本机可用的内置引擎、Pandoc、Typst、LibreOffice、textutil 与 Poppler 状态及安装指引",
+      "group": "工具链体检",
+      "kind": "script",
+      "handler": "detectToolchains",
+      "recordActivity": false,
+      "inputs": []
+    }
+  ]
+}

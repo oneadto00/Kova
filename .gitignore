@@ -1,26 +1,44 @@
-# Rust build artifacts
+# Build & dependencies
 /target
-**/*.rs.bk
-Cargo.lock
+/node_modules
+/dist
+/src-tauri/target
+/src-tauri/gen
+/src-tauri/binaries
+/src-tauri/.tauri.package.override.json
 
-# macOS / OS metadata
+# OS & editor
 .DS_Store
-.AppleDouble
-.LSOverride
-
-# IDE / Editors
-.idea/
-.vscode/
 *.swp
 *.swo
 
-# Anvil local runtime & data directories
-.anvil-data/
-.anvil/
-*.lock.json
-*.log
+# Local runtime/test artifacts
+/.kova-test-home
+/evidence
 
-# Local secret / env overrides
+# Local configuration and private data
 .env
 .env.*
-!.env.example
+.aws/
+.ssh/
+.idea/
+.vscode/
+.anvil/
+.anvil-data/
+*.log
+*.pem
+*.key
+
+# Development notes, assistant settings and test suites
+/docs/
+/.codex/
+/.agents/
+/.claude/
+/.cursor/
+/.mcp.json
+AGENTS.md
+CLAUDE.md
+**/tests/
+**/__tests__/
+*.test.*
+*.spec.*

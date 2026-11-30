@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Network } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { TopologyEdge, TopologyNode } from "../types/protocol";
 
 export interface TopologyGraphViewProps {
@@ -37,6 +38,7 @@ export const TopologyGraphView: React.FC<TopologyGraphViewProps> = ({
   edges,
   onSelectNode,
 }) => {
+  const { t } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const layout = useMemo(() => {
@@ -147,19 +149,23 @@ export const TopologyGraphView: React.FC<TopologyGraphViewProps> = ({
       <div className="ir-toolbar">
         <div className="ir-toolbar-group">
           <Network size={14} />
-          <span style={{ fontWeight: 600 }}>{title || "Topology Graph"}</span>
-          <span className="badge">{nodes.length} nodes</span>
-          <span className="badge">{edges.length} edges</span>
+          <span style={{ fontWeight: 600 }}>{title || t("ir.topo.defaultTitle")}</span>
+          <span className="badge">{t("ir.topo.nodesCount", { count: nodes.length })}</span>
+          <span className="badge">{t("ir.topo.edgesCount", { count: edges.length })}</span>
         </div>
         {selectedNode && (
           <span className="badge badge-info mono">
-            Selected: {selectedNode.label} ({selectedNode.kind} · {selectedNode.status})
+            {t("ir.topo.selected", {
+              label: selectedNode.label,
+              kind: selectedNode.kind,
+              status: selectedNode.status,
+            })}
           </span>
         )}
       </div>
 
       {nodes.length === 0 ? (
-        <div className="empty-state">No topology nodes available.</div>
+        <div className="empty-state">{t("ir.topo.empty")}</div>
       ) : (
         <div className="ir-topo-canvas">
           <svg width={layout.width} height={layout.height} role="img" aria-label={title || "Topology"}>
@@ -286,7 +292,7 @@ export const TopologyGraphView: React.FC<TopologyGraphViewProps> = ({
             <span className="badge">{selectedNode.status}</span>
           </div>
           <div style={{ color: "var(--text-secondary)" }}>
-            Connected edges: {selectedEdges.length}
+            {t("ir.topo.connectedEdges", { count: selectedEdges.length })}
           </div>
         </div>
       )}

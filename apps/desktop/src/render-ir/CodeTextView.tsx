@@ -25,6 +25,7 @@ import yaml from "highlight.js/lib/languages/yaml";
 import DOMPurify from "dompurify";
 import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink, FileCode2 } from "lucide-react";
 import { nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
 
 hljs.registerLanguage("bash", bash);
 hljs.registerLanguage("sh", bash);
@@ -115,6 +116,7 @@ export const CodeTextView: React.FC<CodeTextViewProps> = ({
   onRequestPage,
   onOpenInIde,
 }) => {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [selectedLine, setSelectedLine] = useState<number | undefined>(highlightLine);
   const targetRowRef = useRef<HTMLDivElement | null>(null);
@@ -161,13 +163,13 @@ export const CodeTextView: React.FC<CodeTextViewProps> = ({
         <div className="ir-toolbar-group">
           <FileCode2 size={14} />
           <span className="mono" style={{ fontWeight: 600 }}>
-            {filePath || "Read-Only Snippet"}
+            {filePath || t("ir.code.defaultTitle")}
           </span>
           {language && <span className="badge">{language}</span>}
           <span className="badge">
             L{safeStart}–{safeStart + lines.length - 1} / {effectiveTotal}
           </span>
-          {truncated && <span className="badge badge-warn">Truncated</span>}
+          {truncated && <span className="badge badge-warn">{t("ir.code.truncated")}</span>}
         </div>
         <div className="ir-toolbar-group">
           {onRequestPage && (canPrev || canNext) && (
@@ -177,31 +179,31 @@ export const CodeTextView: React.FC<CodeTextViewProps> = ({
                 className="btn btn-xs"
                 disabled={!canPrev}
                 onClick={() => onRequestPage(Math.max(1, safeStart - pageSize))}
-                title="Previous page"
+                title={t("ir.code.prevTitle")}
               >
                 <ChevronLeft size={13} />
-                Prev
+                {t("ir.code.prev")}
               </button>
               <button
                 type="button"
                 className="btn btn-xs"
                 disabled={!canNext}
                 onClick={() => onRequestPage(safeStart + lines.length)}
-                title="Next page"
+                title={t("ir.code.nextTitle")}
               >
-                Next
+                {t("ir.code.next")}
                 <ChevronRight size={13} />
               </button>
             </>
           )}
           <button type="button" className="btn btn-xs" onClick={handleCopy}>
             {copied ? <Check size={12} /> : <Copy size={12} />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? t("common.copied") : t("common.copy")}
           </button>
           {filePath && (
             <button type="button" className="btn btn-xs btn-primary" onClick={handleOpenIde}>
               <ExternalLink size={12} />
-              Open in IDE
+              {t("ir.code.openIde")}
             </button>
           )}
         </div>

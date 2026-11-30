@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { kovaApi, KovaRpcError } from "../api/daemon";
+import { useI18n } from "../i18n";
 import { ArtifactListView } from "../render-ir/ArtifactListView";
 import { TestReportView } from "../render-ir/TestReportView";
 import { TopologyGraphView } from "../render-ir/TopologyGraphView";
@@ -35,12 +36,14 @@ export const RuntimeWorkspace: React.FC = () => {
     recentChecks,
     pipelineRuns,
     artifacts,
+    preferences,
     syncSnapshot,
     waitForApprovalDecision,
     setQuickPreview,
     setActiveTab,
     pushToast,
   } = useKovaStore();
+  const { t, formatTime } = useI18n();
 
   const [subTab, setSubTab] = useState<"services" | "checks" | "jobs" | "artifacts">("services");
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
@@ -50,7 +53,6 @@ export const RuntimeWorkspace: React.FC = () => {
   >(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  // Register Service inline form
   const [addSvcOpen, setAddSvcOpen] = useState(false);
   const [svcId, setSvcId] = useState("");
   const [svcName, setSvcName] = useState("");
@@ -58,21 +60,18 @@ export const RuntimeWorkspace: React.FC = () => {
   const [svcArgs, setSvcArgs] = useState("");
   const [svcPorts, setSvcPorts] = useState("");
 
-  // Register Check inline form
   const [addCheckOpen, setAddCheckOpen] = useState(false);
   const [chkId, setChkId] = useState("");
   const [chkName, setChkName] = useState("");
   const [chkExe, setChkExe] = useState("");
   const [chkArgs, setChkArgs] = useState("");
 
-  // Quick Job runner form
   const [jobName, setJobName] = useState("build-step");
   const [jobExe, setJobExe] = useState("");
   const [jobArgs, setJobArgs] = useState("");
 
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
 
-  // Load selected service logs
   useEffect(() => {
     if (!selectedServiceId) {
       setServiceLogs([]);
@@ -86,7 +85,6 @@ export const RuntimeWorkspace: React.FC = () => {
 
   const dagGraph = useMemo(() => {
     if (customTopology && customTopology.nodes.length > 0) {
-      // Overlay live service runtime statuses onto discovered topology nodes
       const liveMap = new Map(services.map((s) => [s.specId, s]));
       return {
         ...customTopology,
@@ -105,11 +103,11 @@ export const RuntimeWorkspace: React.FC = () => {
     const edges: TopologyEdge[] = [];
     return {
       kind: "topologyGraph" as const,
-      title: "Managed Service DAG",
+      title: t("runtime.dagTitle"),
       nodes,
       edges,
     };
-  }, [customTopology, services]);
+  }, [customTopology, services, t]);
 
   const handleDiscoverAndRegister = async () => {
     setBusy("register");
@@ -141,9 +139,13 @@ export const RuntimeWorkspace: React.FC = () => {
         setCustomTopology(res.topology as Extract<RenderIr, { kind: "topologyGraph" }>);
       }
       await syncSnapshot();
-      pushToast("ok", "Fullstack Service DAG registered");
+      pushToast("ok", t("runtime.toastDagRegistered"));
     } catch (err) {
-      pushToast("err", "Service discovery failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("runtime.toastDiscoverFailed"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -154,14 +156,18 @@ export const RuntimeWorkspace: React.FC = () => {
     try {
       if (action === "up") {
         await kovaApi.serviceUp(id);
-        pushToast("ok", id ? `Started service ${id}` : "Started all services");
+        pushToast("ok", id ? t("runtime.toastStartedOne", { id }) : t("runtime.toastStartedAll"));
       } else {
         await kovaApi.serviceDown(id);
-        pushToast("ok", id ? `Stopped service ${id}` : "Stopped all services");
+        pushToast("ok", id ? t("runtime.toastStoppedOne", { id }) : t("runtime.toastStoppedAll"));
       }
       await syncSnapshot();
     } catch (err) {
-      pushToast("err", `Service ${action} failed`, err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("runtime.toastServiceOpFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -192,9 +198,13 @@ export const RuntimeWorkspace: React.FC = () => {
       setSvcArgs("");
       setSvcPorts("");
       await syncSnapshot();
-      pushToast("ok", "Registered managed service");
+      pushToast("ok", t("runtime.toastServiceRegistered"));
     } catch (err) {
-      pushToast("err", "Register service failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("runtime.toastServiceRegFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -218,9 +228,13 @@ export const RuntimeWorkspace: React.FC = () => {
       setChkExe("");
       setChkArgs("");
       await syncSnapshot();
-      pushToast("ok", "Registered check suite");
+      pushToast("ok", t("runtime.toastCheckRegistered"));
     } catch (err) {
-      pushToast("err", "Register check failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("runtime.toastCheckRegFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -232,9 +246,13 @@ export const RuntimeWorkspace: React.FC = () => {
       const res = await kovaApi.checkRun(id, failedOnly);
       if (res.reports[0]) setSelectedReportId(res.reports[0].runId);
       await syncSnapshot();
-      pushToast("ok", `Completed ${res.reports.length} check run(s)`);
+      pushToast("ok", t("runtime.toastCheckDone", { count: res.reports.length }));
     } catch (err) {
-      pushToast("err", "Check run failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("runtime.toastCheckFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -259,9 +277,13 @@ export const RuntimeWorkspace: React.FC = () => {
         ],
       });
       await syncSnapshot();
-      pushToast("ok", "Job execution finished");
+      pushToast("ok", t("runtime.toastJobDone"));
     } catch (err) {
-      pushToast("err", "Job execution failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("runtime.toastJobFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -286,7 +308,11 @@ export const RuntimeWorkspace: React.FC = () => {
         setQuickPreview({ title: art.path.split(/[\\/]/).pop() || art.id, ir });
       }
     } catch (err) {
-      pushToast("err", "Artifact preview failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("runtime.toastArtPreviewFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     }
   };
 
@@ -313,7 +339,7 @@ export const RuntimeWorkspace: React.FC = () => {
             onClick={() => setSubTab("services")}
           >
             <Activity size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-            Services & DAG ({services.length})
+            {t("runtime.tabServices", { count: services.length })}
           </button>
           <button
             type="button"
@@ -321,7 +347,7 @@ export const RuntimeWorkspace: React.FC = () => {
             onClick={() => setSubTab("checks")}
           >
             <FlaskConical size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-            Checks & Reports ({checks.length})
+            {t("runtime.tabChecks", { count: checks.length })}
           </button>
           <button
             type="button"
@@ -329,7 +355,7 @@ export const RuntimeWorkspace: React.FC = () => {
             onClick={() => setSubTab("jobs")}
           >
             <Workflow size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-            Pipelines ({pipelineRuns.length})
+            {t("runtime.tabJobs", { count: pipelineRuns.length })}
           </button>
           <button
             type="button"
@@ -337,7 +363,7 @@ export const RuntimeWorkspace: React.FC = () => {
             onClick={() => setSubTab("artifacts")}
           >
             <Package size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-            Artifacts ({artifacts.length})
+            {t("runtime.tabArtifacts", { count: artifacts.length })}
           </button>
         </div>
 
@@ -351,7 +377,7 @@ export const RuntimeWorkspace: React.FC = () => {
                 onClick={() => void handleDiscoverAndRegister()}
               >
                 <Layers size={12} />
-                Discover Fullstack DAG
+                {t("runtime.discoverDag")}
               </button>
               <button
                 type="button"
@@ -359,7 +385,7 @@ export const RuntimeWorkspace: React.FC = () => {
                 onClick={() => setAddSvcOpen((o) => !o)}
               >
                 <Plus size={12} />
-                Register Service
+                {t("runtime.registerService")}
               </button>
               <button
                 type="button"
@@ -368,7 +394,7 @@ export const RuntimeWorkspace: React.FC = () => {
                 onClick={() => void handleServiceAction("up")}
               >
                 <Play size={12} />
-                Start All
+                {t("runtime.startAll")}
               </button>
               <button
                 type="button"
@@ -377,15 +403,19 @@ export const RuntimeWorkspace: React.FC = () => {
                 onClick={() => void handleServiceAction("down")}
               >
                 <Square size={12} />
-                Stop All
+                {t("runtime.stopAll")}
               </button>
             </>
           )}
           {subTab === "checks" && (
             <>
-              <button type="button" className="btn btn-xs" onClick={() => setAddCheckOpen((o) => !o)}>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={() => setAddCheckOpen((o) => !o)}
+              >
                 <Plus size={12} />
-                Register Check
+                {t("runtime.registerCheck")}
               </button>
               <button
                 type="button"
@@ -394,7 +424,7 @@ export const RuntimeWorkspace: React.FC = () => {
                 onClick={() => void handleRunCheck()}
               >
                 <Play size={12} />
-                Run All Checks
+                {t("runtime.runAllChecks")}
               </button>
             </>
           )}
@@ -407,32 +437,61 @@ export const RuntimeWorkspace: React.FC = () => {
             {addSvcOpen && (
               <div className="panel">
                 <div className="panel-header">
-                  <span className="panel-title">Register Managed Service (Vectorized Command)</span>
-                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAddSvcOpen(false)}>
+                  <span className="panel-title">{t("runtime.registerServiceTitle")}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setAddSvcOpen(false)}
+                  >
                     <X size={13} />
                   </button>
                 </div>
                 <div className="panel-body">
                   <div className="form-grid">
                     <div className="form-field">
-                      <label className="form-label">Service ID</label>
-                      <input className="input mono" placeholder="api-server" value={svcId} onChange={(e) => setSvcId(e.target.value)} />
+                      <label className="form-label">{t("runtime.serviceId")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="api-server"
+                        value={svcId}
+                        onChange={(e) => setSvcId(e.target.value)}
+                      />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Display Name</label>
-                      <input className="input" placeholder="API Server" value={svcName} onChange={(e) => setSvcName(e.target.value)} />
+                      <label className="form-label">{t("runtime.displayName")}</label>
+                      <input
+                        className="input"
+                        placeholder="API Server"
+                        value={svcName}
+                        onChange={(e) => setSvcName(e.target.value)}
+                      />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Executable</label>
-                      <input className="input mono" placeholder="node / python3 / cargo / docker" value={svcExe} onChange={(e) => setSvcExe(e.target.value)} />
+                      <label className="form-label">{t("runtime.executable")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="node / python3 / cargo / docker"
+                        value={svcExe}
+                        onChange={(e) => setSvcExe(e.target.value)}
+                      />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Arguments (space-separated)</label>
-                      <input className="input mono" placeholder="server.js --port 8080" value={svcArgs} onChange={(e) => setSvcArgs(e.target.value)} />
+                      <label className="form-label">{t("runtime.arguments")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="server.js --port 8080"
+                        value={svcArgs}
+                        onChange={(e) => setSvcArgs(e.target.value)}
+                      />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Declared Ports (CSV)</label>
-                      <input className="input mono" placeholder="8080, 9090" value={svcPorts} onChange={(e) => setSvcPorts(e.target.value)} />
+                      <label className="form-label">{t("runtime.declaredPorts")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="8080, 9090"
+                        value={svcPorts}
+                        onChange={(e) => setSvcPorts(e.target.value)}
+                      />
                     </div>
                     <div className="form-field" style={{ justifyContent: "flex-end" }}>
                       <button
@@ -441,7 +500,7 @@ export const RuntimeWorkspace: React.FC = () => {
                         disabled={!svcId.trim() || !svcExe.trim() || busy !== null}
                         onClick={() => void handleRegisterService()}
                       >
-                        Register Service
+                        {t("runtime.registerService")}
                       </button>
                     </div>
                   </div>
@@ -459,13 +518,11 @@ export const RuntimeWorkspace: React.FC = () => {
             <div style={{ display: "grid", gridTemplateColumns: "minmax(340px, 1fr) minmax(360px, 1.2fr)", gap: 12 }}>
               <div className="panel">
                 <div className="panel-header">
-                  <span className="panel-title">Registered Services & Port Guard</span>
+                  <span className="panel-title">{t("runtime.registeredServicesTitle")}</span>
                 </div>
                 <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {services.length === 0 ? (
-                    <div className="empty-state">
-                      No services registered yet. Click &quot;Discover Fullstack DAG&quot; or &quot;Register Service&quot;.
-                    </div>
+                    <div className="empty-state">{t("runtime.noServices")}</div>
                   ) : (
                     services.map((svc) => {
                       const isRunning = svc.state === "running" || svc.state === "starting";
@@ -514,7 +571,7 @@ export const RuntimeWorkspace: React.FC = () => {
                                   }}
                                 >
                                   <Square size={11} />
-                                  Stop
+                                  {t("common.stop")}
                                 </button>
                               ) : (
                                 <button
@@ -527,7 +584,7 @@ export const RuntimeWorkspace: React.FC = () => {
                                   }}
                                 >
                                   <Play size={11} />
-                                  Start
+                                  {t("common.start")}
                                 </button>
                               )}
                             </div>
@@ -539,7 +596,9 @@ export const RuntimeWorkspace: React.FC = () => {
                                 :{p}
                               </span>
                             ))}
-                            <span className="badge">health: {svc.health}</span>
+                            <span className="badge">
+                              {t("runtime.healthLabel", { health: svc.health })}
+                            </span>
                           </div>
 
                           {svc.portConflicts.length > 0 && (
@@ -554,7 +613,7 @@ export const RuntimeWorkspace: React.FC = () => {
                             >
                               <AlertTriangle size={12} />
                               <span>
-                                Port conflict:{" "}
+                                {t("runtime.portConflict")}{" "}
                                 {svc.portConflicts
                                   .map((c) => `:${c.port} (${c.processName ?? "pid"} ${c.pid ?? ""})`)
                                   .join(", ")}
@@ -577,7 +636,8 @@ export const RuntimeWorkspace: React.FC = () => {
               <div className="panel" style={{ display: "flex", flexDirection: "column" }}>
                 <div className="panel-header">
                   <span className="panel-title">
-                    Service Logs {selectedServiceId ? `· ${selectedServiceId}` : ""}
+                    {t("runtime.serviceLogsTitle")}{" "}
+                    {selectedServiceId ? `· ${selectedServiceId}` : ""}
                   </span>
                   {selectedServiceId && (
                     <button
@@ -590,7 +650,7 @@ export const RuntimeWorkspace: React.FC = () => {
                       }
                     >
                       <RefreshCw size={11} />
-                      Refresh
+                      {t("common.refresh")}
                     </button>
                   )}
                 </div>
@@ -608,14 +668,16 @@ export const RuntimeWorkspace: React.FC = () => {
                   }}
                 >
                   {!selectedServiceId ? (
-                    <div style={{ color: "var(--text-muted)" }}>Select a service to view ANSI-clean tail logs.</div>
+                    <div style={{ color: "var(--text-muted)" }}>{t("runtime.selectServiceLogs")}</div>
                   ) : serviceLogs.length === 0 ? (
-                    <div style={{ color: "var(--text-muted)" }}>No log entries emitted for {selectedServiceId}.</div>
+                    <div style={{ color: "var(--text-muted)" }}>
+                      {t("runtime.noServiceLogs", { id: selectedServiceId })}
+                    </div>
                   ) : (
                     serviceLogs.map((l) => (
                       <div key={l.seq}>
                         <span style={{ color: "var(--text-muted)" }}>
-                          {new Date(l.timestampMs).toLocaleTimeString()}{" "}
+                          {formatTime(l.timestampMs, preferences.timeFormat)}{" "}
                         </span>
                         <span
                           style={{
@@ -639,28 +701,52 @@ export const RuntimeWorkspace: React.FC = () => {
             {addCheckOpen && (
               <div className="panel">
                 <div className="panel-header">
-                  <span className="panel-title">Register Test / Operational Check Suite</span>
-                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAddCheckOpen(false)}>
+                  <span className="panel-title">{t("runtime.registerCheckTitle")}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setAddCheckOpen(false)}
+                  >
                     <X size={13} />
                   </button>
                 </div>
                 <div className="panel-body">
                   <div className="form-grid">
                     <div className="form-field">
-                      <label className="form-label">Check ID</label>
-                      <input className="input mono" placeholder="cargo-test" value={chkId} onChange={(e) => setChkId(e.target.value)} />
+                      <label className="form-label">{t("runtime.checkId")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="cargo-test"
+                        value={chkId}
+                        onChange={(e) => setChkId(e.target.value)}
+                      />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Name</label>
-                      <input className="input" placeholder="Workspace Unit Tests" value={chkName} onChange={(e) => setChkName(e.target.value)} />
+                      <label className="form-label">{t("runtime.checkName")}</label>
+                      <input
+                        className="input"
+                        placeholder="Workspace Unit Tests"
+                        value={chkName}
+                        onChange={(e) => setChkName(e.target.value)}
+                      />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Executable</label>
-                      <input className="input mono" placeholder="cargo / npm / pytest" value={chkExe} onChange={(e) => setChkExe(e.target.value)} />
+                      <label className="form-label">{t("runtime.executable")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="cargo / npm / pytest"
+                        value={chkExe}
+                        onChange={(e) => setChkExe(e.target.value)}
+                      />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Args</label>
-                      <input className="input mono" placeholder="test --workspace" value={chkArgs} onChange={(e) => setChkArgs(e.target.value)} />
+                      <label className="form-label">{t("runtime.checkArgs")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="test --workspace"
+                        value={chkArgs}
+                        onChange={(e) => setChkArgs(e.target.value)}
+                      />
                     </div>
                   </div>
                   <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
@@ -670,7 +756,7 @@ export const RuntimeWorkspace: React.FC = () => {
                       disabled={!chkId.trim() || !chkExe.trim()}
                       onClick={() => void handleRegisterCheck()}
                     >
-                      Save Check
+                      {t("runtime.saveCheck")}
                     </button>
                   </div>
                 </div>
@@ -697,7 +783,7 @@ export const RuntimeWorkspace: React.FC = () => {
                     onClick={() => void handleRunCheck(c.id, false)}
                   >
                     <Play size={11} />
-                    Run
+                    {t("common.run")}
                   </button>
                 </div>
               ))}
@@ -710,7 +796,7 @@ export const RuntimeWorkspace: React.FC = () => {
               />
             ) : (
               <div className="panel">
-                <div className="empty-state">No TestReport runs yet. Register and execute a check above.</div>
+                <div className="empty-state">{t("runtime.noCheckReports")}</div>
               </div>
             )}
           </>
@@ -720,13 +806,28 @@ export const RuntimeWorkspace: React.FC = () => {
           <>
             <div className="panel">
               <div className="panel-header">
-                <span className="panel-title">Run Vectorized Automation Job</span>
+                <span className="panel-title">{t("runtime.quickJobTitle")}</span>
               </div>
               <div className="panel-body">
                 <div style={{ display: "grid", gridTemplateColumns: "160px 180px 1fr auto", gap: 8 }}>
-                  <input className="input" placeholder="Step name" value={jobName} onChange={(e) => setJobName(e.target.value)} />
-                  <input className="input mono" placeholder="Executable (e.g. cargo)" value={jobExe} onChange={(e) => setJobExe(e.target.value)} />
-                  <input className="input mono" placeholder="Arguments (e.g. check --workspace)" value={jobArgs} onChange={(e) => setJobArgs(e.target.value)} />
+                  <input
+                    className="input"
+                    placeholder={t("runtime.stepNamePlaceholder")}
+                    value={jobName}
+                    onChange={(e) => setJobName(e.target.value)}
+                  />
+                  <input
+                    className="input mono"
+                    placeholder={t("runtime.jobExePlaceholder")}
+                    value={jobExe}
+                    onChange={(e) => setJobExe(e.target.value)}
+                  />
+                  <input
+                    className="input mono"
+                    placeholder={t("runtime.jobArgsPlaceholder")}
+                    value={jobArgs}
+                    onChange={(e) => setJobArgs(e.target.value)}
+                  />
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -734,7 +835,7 @@ export const RuntimeWorkspace: React.FC = () => {
                     onClick={() => void handleRunQuickJob()}
                   >
                     <Play size={12} />
-                    Run Job
+                    {t("runtime.runJob")}
                   </button>
                 </div>
               </div>
@@ -742,7 +843,7 @@ export const RuntimeWorkspace: React.FC = () => {
 
             {pipelineRuns.length === 0 ? (
               <div className="panel">
-                <div className="empty-state">No pipeline runs in this session.</div>
+                <div className="empty-state">{t("runtime.noPipelineRuns")}</div>
               </div>
             ) : (
               pipelineRuns.map((run) => (
@@ -768,7 +869,7 @@ export const RuntimeWorkspace: React.FC = () => {
                         className="btn btn-xs btn-danger"
                         onClick={() => void kovaApi.jobCancel(run.runId).then(() => syncSnapshot())}
                       >
-                        Cancel
+                        {t("common.cancel")}
                       </button>
                     )}
                   </div>
@@ -789,9 +890,13 @@ export const RuntimeWorkspace: React.FC = () => {
                           <strong className="mono">{step.stepId}</strong>
                           <span className="badge">{step.status}</span>
                           {step.exitCode !== undefined && (
-                            <span className="badge mono">exit {step.exitCode}</span>
+                            <span className="badge mono">
+                              {t("runtime.exitCode", { code: step.exitCode })}
+                            </span>
                           )}
-                          {step.error && <span style={{ color: "var(--err)", fontSize: 11.5 }}>{step.error}</span>}
+                          {step.error && (
+                            <span style={{ color: "var(--err)", fontSize: 11.5 }}>{step.error}</span>
+                          )}
                         </div>
                         {step.status === "failed" && (
                           <button
@@ -804,7 +909,7 @@ export const RuntimeWorkspace: React.FC = () => {
                             }
                           >
                             <RotateCcw size={11} />
-                            Retry Step
+                            {t("runtime.retryStep")}
                           </button>
                         )}
                       </div>
@@ -818,7 +923,7 @@ export const RuntimeWorkspace: React.FC = () => {
 
         {subTab === "artifacts" && (
           <ArtifactListView
-            title="Daemon Artifact Registry"
+            title={t("runtime.artifactRegistryTitle")}
             artifacts={artifacts}
             onPreviewArtifact={(art) => void handlePreviewArtifact(art)}
             onConvertArtifact={() => setActiveTab("git")}

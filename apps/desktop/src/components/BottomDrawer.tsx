@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { RefreshCw, Trash2, X } from "lucide-react";
+import { useI18n } from "../i18n";
 import { useKovaStore } from "../state/store";
 
 export const BottomDrawer: React.FC = () => {
@@ -8,14 +9,17 @@ export const BottomDrawer: React.FC = () => {
     setBottomDrawerOpen,
     bottomDrawerTab,
     setBottomDrawerTab,
+    bottomDrawerHeight,
+    setBottomDrawerHeight,
+    preferences,
     logs,
     clearLogs,
     auditRecords,
     refreshAudit,
     pipelineRuns,
   } = useKovaStore();
+  const { t, envLabel, riskLabel, clientLabel, formatTime } = useI18n();
 
-  const [height, setHeight] = useState(230);
   const [logFilter, setLogFilter] = useState("");
   const [levelFilter, setLevelFilter] = useState<string>("all");
   const draggingRef = useRef(false);
@@ -41,12 +45,12 @@ export const BottomDrawer: React.FC = () => {
     draggingRef.current = true;
     document.body.classList.add("is-resizing");
     const startY = e.clientY;
-    const startH = height;
+    const startH = bottomDrawerHeight;
 
     const onMove = (ev: MouseEvent) => {
       if (!draggingRef.current) return;
       const next = Math.max(130, Math.min(520, startH + (startY - ev.clientY)));
-      setHeight(next);
+      setBottomDrawerHeight(next);
     };
     const onUp = () => {
       draggingRef.current = false;
@@ -59,7 +63,7 @@ export const BottomDrawer: React.FC = () => {
   };
 
   return (
-    <section className="bottom-drawer" style={{ height }}>
+    <section className="bottom-drawer" style={{ height: bottomDrawerHeight }}>
       <div className="split-handle-h" onMouseDown={startResize} />
       <div className="bottom-drawer-bar">
         <div className="tab-strip">
@@ -68,7 +72,7 @@ export const BottomDrawer: React.FC = () => {
             className={`tab-btn${bottomDrawerTab === "logs" ? " active" : ""}`}
             onClick={() => setBottomDrawerTab("logs")}
           >
-            Live Logs ({logs.length})
+            {t("drawer.liveLogs", { count: logs.length })}
           </button>
           <button
             type="button"
@@ -78,14 +82,14 @@ export const BottomDrawer: React.FC = () => {
               void refreshAudit();
             }}
           >
-            Audit Log ({auditRecords.length})
+            {t("drawer.auditLog", { count: auditRecords.length })}
           </button>
           <button
             type="button"
             className={`tab-btn${bottomDrawerTab === "activity" ? " active" : ""}`}
             onClick={() => setBottomDrawerTab("activity")}
           >
-            Pipelines ({pipelineRuns.length})
+            {t("drawer.pipelines", { count: pipelineRuns.length })}
           </button>
         </div>
 
@@ -96,23 +100,28 @@ export const BottomDrawer: React.FC = () => {
                 type="text"
                 className="input input-sm"
                 style={{ width: 150, padding: "2px 7px" }}
-                placeholder="Filter source/text…"
+                placeholder={t("drawer.filterPlaceholder")}
                 value={logFilter}
                 onChange={(e) => setLogFilter(e.target.value)}
               />
               <select
                 className="select select-sm"
-                style={{ width: 88, padding: "2px 6px" }}
+                style={{ width: 96, padding: "2px 6px" }}
                 value={levelFilter}
                 onChange={(e) => setLevelFilter(e.target.value)}
               >
-                <option value="all">All</option>
-                <option value="error">Error</option>
-                <option value="warn">Warn</option>
-                <option value="info">Info</option>
-                <option value="debug">Debug</option>
+                <option value="all">{t("drawer.levelAll")}</option>
+                <option value="error">{t("drawer.levelError")}</option>
+                <option value="warn">{t("drawer.levelWarn")}</option>
+                <option value="info">{t("drawer.levelInfo")}</option>
+                <option value="debug">{t("drawer.levelDebug")}</option>
               </select>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={clearLogs} title="Clear buffer">
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={clearLogs}
+                title={t("drawer.clearLogsTitle")}
+              >
                 <Trash2 size={12} />
               </button>
             </>
@@ -122,7 +131,7 @@ export const BottomDrawer: React.FC = () => {
               type="button"
               className="btn btn-ghost btn-xs"
               onClick={() => void refreshAudit()}
-              title="Refresh audit log"
+              title={t("drawer.refreshAuditTitle")}
             >
               <RefreshCw size={12} />
             </button>
@@ -131,7 +140,7 @@ export const BottomDrawer: React.FC = () => {
             type="button"
             className="btn btn-ghost btn-xs"
             onClick={() => setBottomDrawerOpen(false)}
-            title="Collapse drawer (⌘J)"
+            title={t("drawer.collapseTitle")}
           >
             <X size={13} />
           </button>
@@ -142,7 +151,7 @@ export const BottomDrawer: React.FC = () => {
         {bottomDrawerTab === "logs" && (
           <div className="mono" style={{ fontSize: 11.5, lineHeight: 1.55 }}>
             {filteredLogs.length === 0 ? (
-              <div style={{ color: "var(--text-muted)", padding: 8 }}>No log events yet.</div>
+              <div style={{ color: "var(--text-muted)", padding: 8 }}>{t("drawer.noLogs")}</div>
             ) : (
               filteredLogs.map((entry) => {
                 const color =
@@ -154,7 +163,7 @@ export const BottomDrawer: React.FC = () => {
                 return (
                   <div key={entry.seq} style={{ display: "flex", gap: 8 }}>
                     <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>
-                      #{entry.seq} {new Date(entry.timestampMs).toLocaleTimeString()}
+                      #{entry.seq} {formatTime(entry.timestampMs, preferences.timeFormat)}
                     </span>
                     <span style={{ color: "var(--accent)", flexShrink: 0 }}>[{entry.source}]</span>
                     <span style={{ color, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
@@ -171,27 +180,27 @@ export const BottomDrawer: React.FC = () => {
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
             <thead>
               <tr style={{ textAlign: "left", color: "var(--text-muted)" }}>
-                <th style={{ padding: "4px 6px" }}>Time</th>
-                <th style={{ padding: "4px 6px" }}>Client</th>
-                <th style={{ padding: "4px 6px" }}>Action</th>
-                <th style={{ padding: "4px 6px" }}>Target</th>
-                <th style={{ padding: "4px 6px" }}>Env</th>
-                <th style={{ padding: "4px 6px" }}>Risk</th>
-                <th style={{ padding: "4px 6px" }}>Status</th>
-                <th style={{ padding: "4px 6px" }}>Details</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colTime")}</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colClient")}</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colAction")}</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colTarget")}</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colEnv")}</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colRisk")}</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colStatus")}</th>
+                <th style={{ padding: "4px 6px" }}>{t("drawer.colDetails")}</th>
               </tr>
             </thead>
             <tbody>
               {auditRecords.map((rec) => (
                 <tr key={rec.opId} style={{ borderTop: "1px solid var(--border-subtle)" }}>
                   <td className="mono" style={{ padding: "4px 6px", color: "var(--text-muted)" }}>
-                    {new Date(rec.timestampMs).toLocaleTimeString()}
+                    {formatTime(rec.timestampMs, preferences.timeFormat)}
                   </td>
-                  <td style={{ padding: "4px 6px" }}>{rec.clientKind}</td>
+                  <td style={{ padding: "4px 6px" }}>{clientLabel(rec.clientKind)}</td>
                   <td className="mono" style={{ padding: "4px 6px" }}>{rec.action}</td>
                   <td className="mono" style={{ padding: "4px 6px" }}>{rec.target}</td>
                   <td style={{ padding: "4px 6px" }}>
-                    <span className={`badge badge-env-${rec.envTier}`}>{rec.envTier}</span>
+                    <span className={`badge badge-env-${rec.envTier}`}>{envLabel(rec.envTier)}</span>
                   </td>
                   <td style={{ padding: "4px 6px" }}>
                     <span
@@ -203,7 +212,7 @@ export const BottomDrawer: React.FC = () => {
                             : ""
                       }`}
                     >
-                      {rec.risk}
+                      {riskLabel(rec.risk)}
                     </span>
                   </td>
                   <td style={{ padding: "4px 6px" }}>
@@ -242,7 +251,7 @@ export const BottomDrawer: React.FC = () => {
         {bottomDrawerTab === "activity" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {pipelineRuns.length === 0 ? (
-              <div style={{ color: "var(--text-muted)", padding: 8 }}>No pipeline runs recorded.</div>
+              <div style={{ color: "var(--text-muted)", padding: 8 }}>{t("drawer.noPipelines")}</div>
             ) : (
               pipelineRuns.map((run) => (
                 <div
@@ -261,7 +270,7 @@ export const BottomDrawer: React.FC = () => {
                     {run.specId} ({run.runId.slice(0, 10)})
                   </span>
                   <div className="ir-toolbar-group">
-                    <span className="badge">{run.steps.length} step(s)</span>
+                    <span className="badge">{t("drawer.stepsCount", { count: run.steps.length })}</span>
                     <span
                       className={`badge ${
                         run.status === "succeeded"

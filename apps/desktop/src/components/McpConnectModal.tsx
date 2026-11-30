@@ -1,32 +1,34 @@
 import React, { useEffect, useState } from "react";
 import { Check, Copy, Cpu, Terminal, X } from "lucide-react";
 import { isTauriRuntime, nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
 import { useKovaStore } from "../state/store";
 import type { McpClientConfigResult } from "../types/protocol";
-
-const CLIENTS = [
-  { id: "claude-code", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "cursor", label: "Cursor" },
-  { id: "antigravity", label: "Antigravity" },
-  { id: "generic", label: "Generic stdio" },
-] as const;
-
-const CORE_TOOLS = [
-  { name: "kova_overview", budget: "8 KiB", desc: "Active projects, services, DB health & diagnostics" },
-  { name: "kova_diagnostics", budget: "16 KiB", desc: "Deduplicated errors + R1/R2/R3 remediations" },
-  { name: "kova_runtime", budget: "16 KiB", desc: "Service status, checks & ANSI-clean tail logs" },
-  { name: "kova_terminal", budget: "16 KiB", desc: "Active PTY sessions & clean OSC 133 command blocks" },
-  { name: "kova_inspect", budget: "24 KiB", desc: "Read-only previewers, differs & ReadOnly DB queries" },
-  { name: "kova_action", budget: "16 KiB", desc: "Safety-gated tasks/fixes (high-risk triggers approval)" },
-];
 
 export const McpConnectModal: React.FC = () => {
   const { mcpModalOpen, setMcpModalOpen, mcpTools, modules, daemonStatus, connectionStatus } =
     useKovaStore();
+  const { t, riskLabel } = useI18n();
   const [target, setTarget] = useState<string>("claude-code");
   const [config, setConfig] = useState<McpClientConfigResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const clients = [
+    { id: "claude-code", label: "Claude Code" },
+    { id: "codex", label: "Codex" },
+    { id: "cursor", label: "Cursor" },
+    { id: "antigravity", label: "Antigravity" },
+    { id: "generic", label: t("mcp.genericStdio") },
+  ] as const;
+
+  const coreTools = [
+    { name: "kova_overview", budget: "8 KiB", desc: t("mcp.toolOverviewDesc") },
+    { name: "kova_diagnostics", budget: "16 KiB", desc: t("mcp.toolDiagnosticsDesc") },
+    { name: "kova_runtime", budget: "16 KiB", desc: t("mcp.toolRuntimeDesc") },
+    { name: "kova_terminal", budget: "16 KiB", desc: t("mcp.toolTerminalDesc") },
+    { name: "kova_inspect", budget: "24 KiB", desc: t("mcp.toolInspectDesc") },
+    { name: "kova_action", budget: "16 KiB", desc: t("mcp.toolActionDesc") },
+  ];
 
   useEffect(() => {
     if (!mcpModalOpen) return;
@@ -72,9 +74,12 @@ export const McpConnectModal: React.FC = () => {
         <div className="modal-header">
           <div className="panel-title">
             <Cpu size={15} style={{ color: "var(--accent)" }} />
-            <span>Dynamic MCP Server & AI Agent Connect</span>
+            <span>{t("mcp.title")}</span>
             <span className={`badge ${connectionStatus === "connected" ? "badge-ok" : "badge-err"}`}>
-              kovad {connectionStatus === "connected" ? `PID ${daemonStatus?.pid ?? "?"}` : "offline"}
+              kovad{" "}
+              {connectionStatus === "connected"
+                ? `PID ${daemonStatus?.pid ?? "?"}`
+                : t("mcp.offline")}
             </span>
           </div>
           <button
@@ -87,10 +92,9 @@ export const McpConnectModal: React.FC = () => {
         </div>
 
         <div className="modal-body">
-          {/* Client selector */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <div className="tab-strip">
-              {CLIENTS.map((c) => (
+              {clients.map((c) => (
                 <button
                   key={c.id}
                   type="button"
@@ -108,7 +112,7 @@ export const McpConnectModal: React.FC = () => {
                 onClick={() => copyText("json", config.configJson)}
               >
                 {copiedKey === "json" ? <Check size={12} /> : <Copy size={12} />}
-                {copiedKey === "json" ? "Copied JSON" : "Copy Config"}
+                {copiedKey === "json" ? t("mcp.copiedJson") : t("mcp.copyConfig")}
               </button>
             )}
           </div>
@@ -152,21 +156,20 @@ export const McpConnectModal: React.FC = () => {
                   onClick={() => copyText("cli", config.cliCommand)}
                 >
                   {copiedKey === "cli" ? <Check size={11} /> : <Copy size={11} />}
-                  Copy CLI
+                  {t("mcp.copyCli")}
                 </button>
               </div>
             </>
           )}
 
-          {/* Core + Dynamic Tools */}
           <div>
             <div className="form-label" style={{ marginBottom: 6 }}>
-              6 Core System MCP Tools (UTF-8 Budgeted · Zero Plaintext Secrets · No Self-Approve)
+              {t("mcp.coreToolsHeading")}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-              {CORE_TOOLS.map((t) => (
+              {coreTools.map((tool) => (
                 <div
-                  key={t.name}
+                  key={tool.name}
                   style={{
                     padding: "6px 8px",
                     borderRadius: 6,
@@ -176,10 +179,10 @@ export const McpConnectModal: React.FC = () => {
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 4 }}>
-                    <strong className="mono">{t.name}</strong>
-                    <span className="badge">{t.budget}</span>
+                    <strong className="mono">{tool.name}</strong>
+                    <span className="badge">{tool.budget}</span>
                   </div>
-                  <div style={{ color: "var(--text-muted)", marginTop: 2 }}>{t.desc}</div>
+                  <div style={{ color: "var(--text-muted)", marginTop: 2 }}>{tool.desc}</div>
                 </div>
               ))}
             </div>
@@ -187,12 +190,15 @@ export const McpConnectModal: React.FC = () => {
 
           <div>
             <div className="form-label" style={{ marginBottom: 6 }}>
-              Dynamically Exposed Module Tools ({mcpTools.length}) · Active Modules (
-              {modules.filter((m) => m.enabled).length}/{modules.length})
+              {t("mcp.dynamicToolsHeading", {
+                tools: mcpTools.length,
+                enabled: modules.filter((m) => m.enabled).length,
+                total: modules.length,
+              })}
             </div>
             {mcpTools.length === 0 ? (
               <div style={{ color: "var(--text-muted)", fontSize: 12 }}>
-                No dynamic module MCP tools currently registered.
+                {t("mcp.noDynamicTools")}
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 5, maxHeight: 170, overflow: "auto" }}>
@@ -215,7 +221,7 @@ export const McpConnectModal: React.FC = () => {
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <strong className="mono">{tool.name}</strong>
                         <span className="badge badge-info">{tool.moduleId}</span>
-                        <span className="badge">{tool.risk}</span>
+                        <span className="badge">{riskLabel(tool.risk)}</span>
                       </div>
                       <div style={{ color: "var(--text-muted)", fontSize: 11.5 }}>{tool.description}</div>
                     </div>
@@ -231,7 +237,7 @@ export const McpConnectModal: React.FC = () => {
 
         <div className="modal-footer">
           <button type="button" className="btn btn-primary" onClick={() => setMcpModalOpen(false)}>
-            Done
+            {t("common.done")}
           </button>
         </div>
       </div>

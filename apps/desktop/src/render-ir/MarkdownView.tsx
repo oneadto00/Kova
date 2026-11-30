@@ -4,6 +4,7 @@ import DOMPurify from "dompurify";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { BookOpen, ListTree } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { MarkdownHeading } from "../types/protocol";
 
 export interface MarkdownViewProps {
@@ -84,6 +85,7 @@ function extractFallbackToc(md: string): MarkdownHeading[] {
 }
 
 export const MarkdownView: React.FC<MarkdownViewProps> = ({ content, title, toc }) => {
+  const { t } = useI18n();
   const [showToc, setShowToc] = useState(true);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
@@ -185,7 +187,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({ content, title, toc 
       <div className="ir-toolbar">
         <div className="ir-toolbar-group">
           <BookOpen size={14} />
-          <span style={{ fontWeight: 600 }}>{title || "Markdown Document"}</span>
+          <span style={{ fontWeight: 600 }}>{title || t("ir.md.defaultTitle")}</span>
           <span className="badge">GFM · KaTeX · Mermaid</span>
         </div>
         {headings.length > 0 && (
@@ -195,14 +197,14 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({ content, title, toc 
             onClick={() => setShowToc((prev) => !prev)}
           >
             <ListTree size={12} />
-            Outline ({headings.length})
+            {t("ir.md.outline", { count: headings.length })}
           </button>
         )}
       </div>
 
       <div className="ir-md-layout">
         {showToc && headings.length > 0 && (
-          <aside className="ir-md-toc" aria-label="Document Outline">
+          <aside className="ir-md-toc" aria-label={t("ir.md.outlineAria")}>
             {headings.map((h, idx) => (
               <button
                 key={`${h.anchor}-${idx}`}

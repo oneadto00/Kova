@@ -10,6 +10,8 @@ import {
   Table2,
   X,
 } from "lucide-react";
+import { useI18n } from "../i18n";
+import type { NullDisplayStyle } from "../state/preferences";
 import type { DataTablePage, ExportFormat, JsonValue } from "../types/protocol";
 
 export interface DataTableViewProps {
@@ -20,17 +22,29 @@ export interface DataTableViewProps {
   onFetchPage?: (cursor: string) => void;
   onExport?: (format: ExportFormat) => void;
   loadingMore?: boolean;
+  nullDisplay?: NullDisplayStyle;
+  maxCellPreviewChars?: number;
 }
 
-function formatCellPreview(val: JsonValue): string {
-  if (val === null || val === undefined) return "NULL";
-  if (typeof val === "string") return val;
-  if (typeof val === "number" || typeof val === "boolean") return String(val);
-  try {
-    return JSON.stringify(val);
-  } catch {
-    return String(val);
+function formatCellPreview(
+  val: JsonValue,
+  nullDisplay: NullDisplayStyle = "NULL",
+  maxChars = 160,
+): string {
+  if (val === null || val === undefined) {
+    return nullDisplay === "dash" ? "—" : nullDisplay;
   }
+  let raw: string;
+  if (typeof val === "string") raw = val;
+  else if (typeof val === "number" || typeof val === "boolean") raw = String(val);
+  else {
+    try {
+      raw = JSON.stringify(val);
+    } catch {
+      raw = String(val);
+    }
+  }
+  return raw.length > maxChars ? `${raw.slice(0, maxChars)}…` : raw;
 }
 
 function compareCells(a: JsonValue, b: JsonValue): number {
@@ -52,7 +66,10 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
   onFetchPage,
   onExport,
   loadingMore = false,
+  nullDisplay = "NULL",
+  maxCellPreviewChars = 160,
 }) => {
+  const { t } = useI18n();
   const [filterText, setFilterText] = useState("");
   const [sortState, setSortState] = useState<{ colIdx: number; dir: "asc" | "desc" } | null>(
     null,
@@ -106,13 +123,15 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
       <div className="ir-toolbar">
         <div className="ir-toolbar-group">
           <Table2 size={14} />
-          <span style={{ fontWeight: 600 }}>{title || "Data Table"}</span>
+          <span style={{ fontWeight: 600 }}>{title || t("ir.table.defaultTitle")}</span>
           <span className="badge">
-            {processedRows.length}
-            {page.totalHint ? ` / ~${page.totalHint}` : ""} rows
+            {t("ir.table.rowsBadge", {
+              count: processedRows.length,
+              hint: page.totalHint ? ` / ~${page.totalHint}` : "",
+            })}
           </span>
-          <span className="badge">{page.columns.length} cols</span>
-          {page.truncated && <span className="badge badge-warn">Truncated</span>}
+          <span className="badge">{t("ir.table.colsBadge", { count: page.columns.length })}</span>
+          {page.truncated && <span className="badge badge-warn">{t("ir.table.truncated")}</span>}
         </div>
 
         <div className="ir-toolbar-group">
@@ -132,7 +151,7 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
                 type="text"
                 className="input input-sm"
                 style={{ paddingLeft: 26 }}
-                placeholder="Filter rows…"
+                placeholder={t("ir.table.filterPlaceholder")}
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
               />
@@ -146,7 +165,7 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
               disabled={loadingMore}
               onClick={() => onFetchPage(page.nextCursor!)}
             >
-              {loadingMore ? "Loading…" : "Next Page"}
+              {loadingMore ? t("common.loading") : t("ir.table.nextPage")}
             </button>
           )}
 
@@ -156,7 +175,7 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
                 type="button"
                 className="btn btn-xs"
                 onClick={() => onExport("csv")}
-                title="Export CSV Artifact"
+                title={t("ir.table.exportCsvTitle")}
               >
                 <Download size={12} />
                 CSV
@@ -165,7 +184,7 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
                 type="button"
                 className="btn btn-xs"
                 onClick={() => onExport("json")}
-                title="Export JSON Artifact"
+                title={t("ir.table.exportJsonTitle")}
               >
                 JSON
               </button>
@@ -173,7 +192,7 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
                 type="button"
                 className="btn btn-xs"
                 onClick={() => onExport("markdown")}
-                title="Export Markdown Artifact"
+                title={t("ir.table.exportMdTitle")}
               >
                 MD
               </button>
@@ -206,7 +225,7 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
                     cursor: sortable ? "pointer" : "default",
                   }}
                   onClick={() => toggleSort(idx)}
-                  title={`${col.name} (${col.dataType}${col.nullable ? ", nullable" : ""})`}
+                  title={`${col.name} (${col.dataType}${col.nullable ? `, ${t("ir.table.nullable")}` : ""})`}
                 >
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
                     {col.name}
@@ -231,7 +250,7 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
 
           {processedRows.length === 0 ? (
             <div className="empty-state" style={{ padding: 24 }}>
-              No rows match the current filter.
+              {t("ir.table.noMatchingRows")}
             </div>
           ) : (
             <div
@@ -270,13 +289,13 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
                     {page.columns.map((col, colIdx) => {
                       const val = row[colIdx] ?? null;
                       const isNull = val === null || val === undefined;
-                      const preview = formatCellPreview(val);
+                      const preview = formatCellPreview(val, nullDisplay, maxCellPreviewChars);
                       return (
                         <div
                           key={colIdx}
                           className={`ir-table-cell${isNull ? " ir-table-cell-null" : ""}`}
                           style={{ flex: "0 0 165px", cursor: "pointer" }}
-                          title="Click to inspect full cell value"
+                          title={t("ir.table.inspectCellTitle")}
                           onClick={() =>
                             setInspectedCell({
                               colName: col.name,
@@ -347,14 +366,14 @@ export const DataTableView: React.FC<DataTableViewProps> = ({
                 }}
               >
                 <Copy size={12} />
-                Copy Value
+                {t("ir.table.copyValue")}
               </button>
               <button
                 type="button"
                 className="btn btn-xs btn-primary"
                 onClick={() => setInspectedCell(null)}
               >
-                Close
+                {t("common.close")}
               </button>
             </div>
           </div>

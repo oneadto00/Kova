@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { kovaApi, nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
 import { useKovaStore } from "../state/store";
 import type {
   EnvTier,
@@ -65,6 +66,7 @@ function defaultPortFor(driver: string): number {
 
 export const ConnectionModal: React.FC = () => {
   const { connectionModalState, closeConnectionModal, syncSnapshot, pushToast } = useKovaStore();
+  const { t, envLabel, envBannerTag } = useI18n();
   const { open, prefill } = connectionModalState;
 
   const [drivers, setDrivers] = useState<QueryDriverContribution[]>(FALLBACK_DRIVERS);
@@ -72,7 +74,6 @@ export const ConnectionModal: React.FC = () => {
   const [name, setName] = useState("");
   const [envTier, setEnvTier] = useState<EnvTier>("local");
 
-  // Connection fields
   const [uriInput, setUriInput] = useState("");
   const [uriWarnings, setUriWarnings] = useState<string[]>([]);
   const [host, setHost] = useState("127.0.0.1");
@@ -87,14 +88,12 @@ export const ConnectionModal: React.FC = () => {
   const [redisKeySep, setRedisKeySep] = useState(":");
   const [tlsMode, setTlsMode] = useState("prefer");
 
-  // Optional SSH bastion tunnel
   const [useSshTunnel, setUseSshTunnel] = useState(false);
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState("22");
   const [sshUser, setSshUser] = useState("");
   const [sshSecretRef, setSshSecretRef] = useState("");
 
-  // Prod governance options
   const [mcpAuthorizedProdRead, setMcpAuthorizedProdRead] = useState(false);
   const [allowProdDestructive, setAllowProdDestructive] = useState(false);
 
@@ -107,7 +106,6 @@ export const ConnectionModal: React.FC = () => {
     connectionId?: string;
   } | null>(null);
 
-  // Dynamically load driver authSchemas from `kova-db` module manifest
   useEffect(() => {
     if (!open) return;
     void kovaApi
@@ -122,7 +120,6 @@ export const ConnectionModal: React.FC = () => {
       });
   }, [open]);
 
-  // Apply prefill candidate or reset clean defaults on open
   useEffect(() => {
     if (!open) return;
     setTestResult(null);
@@ -225,7 +222,6 @@ export const ConnectionModal: React.FC = () => {
       if (parsed.suggestedSecretKey) {
         setSecretKeyName(parsed.suggestedSecretKey);
       }
-      // Extract password locally into password input field only if present so user can store it directly in Vault
       try {
         const u = new URL(trimmed);
         if (u.password) setPassword(decodeURIComponent(u.password));
@@ -240,9 +236,13 @@ export const ConnectionModal: React.FC = () => {
         );
       }
       setUriWarnings(parsed.warnings ?? []);
-      pushToast("ok", `Parsed ${parsed.driver.toUpperCase()} connection URI`);
+      pushToast("ok", t("connModal.toastParsedUri", { driver: parsed.driver.toUpperCase() }));
     } catch (err) {
-      pushToast("err", "URI parse failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("connModal.toastParseFailed"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setParsingUri(false);
     }
@@ -260,7 +260,7 @@ export const ConnectionModal: React.FC = () => {
 
     if (driver === "sqlite") {
       if (!sqlitePath.trim()) {
-        throw new Error("SQLite database path (or :memory:) is required.");
+        throw new Error(t("connModal.sqlitePathRequired"));
       }
       config.path = sqlitePath.trim();
       config.readOnly = sqliteReadOnly;
@@ -330,8 +330,8 @@ export const ConnectionModal: React.FC = () => {
         healthy: res.healthy,
         connectionId: connId,
         message: res.healthy
-          ? `Connected (${latency}${version})`
-          : errText || "Connection unreachable",
+          ? t("connModal.connected", { info: `${latency}${version}`.trim() || "ok" })
+          : errText || t("connModal.unreachable"),
       });
       await syncSnapshot();
     } catch (err) {
@@ -349,10 +349,14 @@ export const ConnectionModal: React.FC = () => {
     try {
       await persistConnection();
       await syncSnapshot();
-      pushToast("ok", "Connection saved securely (credentials in Vault)");
+      pushToast("ok", t("connModal.toastSaved"));
       closeConnectionModal();
     } catch (err) {
-      pushToast("err", "Failed saving connection", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("connModal.toastSaveFailed"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setSaving(false);
     }
@@ -364,8 +368,8 @@ export const ConnectionModal: React.FC = () => {
         <div className="modal-header">
           <div className="panel-title">
             <Database size={15} style={{ color: "var(--accent)" }} />
-            <span>New Database Connection</span>
-            <span className={`badge badge-env-${envTier}`}>{envTier.toUpperCase()}</span>
+            <span>{t("connModal.title")}</span>
+            <span className={`badge badge-env-${envTier}`}>{envLabel(envTier)}</span>
           </div>
           <button type="button" className="btn btn-ghost btn-icon" onClick={closeConnectionModal}>
             <X size={15} />
@@ -376,24 +380,25 @@ export const ConnectionModal: React.FC = () => {
           <div className={`env-guard-banner ${envTier}`}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Lock size={13} />
-              <strong>{envTier.toUpperCase()} Safety Gate:</strong> Sessions default to strict
-              Read-Only mode. Mutations require explicit time-limited unlock & trusted approval.
+              <strong>
+                {t("connModal.safetyGatePrefix", { env: envBannerTag(envTier) })}
+              </strong>{" "}
+              {t("connModal.safetyGateDesc")}
             </span>
           </div>
         )}
 
         <div className="modal-body">
-          {/* Quick URI Paste */}
           <div className="form-field">
             <label className="form-label" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
               <Link2 size={12} />
-              Quick Paste Connection URI (optional)
+              {t("connModal.quickUriLabel")}
             </label>
             <div style={{ display: "flex", gap: 6 }}>
               <input
                 type="text"
                 className="input mono"
-                placeholder="postgres://user:pass@127.0.0.1:5432/mydb or mysql://… or redis://… or sqlite:///path"
+                placeholder={t("connModal.quickUriPlaceholder")}
                 value={uriInput}
                 onChange={(e) => setUriInput(e.target.value)}
               />
@@ -403,7 +408,7 @@ export const ConnectionModal: React.FC = () => {
                 disabled={parsingUri || !uriInput.trim()}
                 onClick={() => void handleParseUri()}
               >
-                {parsingUri ? "Parsing…" : "Parse URI"}
+                {parsingUri ? t("connModal.parsingUri") : t("connModal.parseUri")}
               </button>
             </div>
             {uriWarnings.length > 0 && (
@@ -411,10 +416,9 @@ export const ConnectionModal: React.FC = () => {
             )}
           </div>
 
-          {/* Driver & Environment */}
           <div className="form-grid">
             <div className="form-field">
-              <label className="form-label">Engine Driver</label>
+              <label className="form-label">{t("connModal.engineDriver")}</label>
               <select
                 className="select"
                 value={driver}
@@ -429,25 +433,25 @@ export const ConnectionModal: React.FC = () => {
             </div>
 
             <div className="form-field">
-              <label className="form-label">Environment Tier (Safety Gate)</label>
+              <label className="form-label">{t("connModal.envTier")}</label>
               <select
                 className="select"
                 value={envTier}
                 onChange={(e) => setEnvTier(e.target.value as EnvTier)}
               >
-                <option value="local">Local (Dev workstation)</option>
-                <option value="dev">Dev (Shared dev instance)</option>
-                <option value="staging">Staging (Default Read-Only Lock)</option>
-                <option value="prod">Prod (Strict Read-Only Lock + Strong Confirm)</option>
+                <option value="local">{t("env.localOption")}</option>
+                <option value="dev">{t("env.devOption")}</option>
+                <option value="staging">{t("env.stagingOption")}</option>
+                <option value="prod">{t("env.prodOption")}</option>
               </select>
             </div>
 
             <div className="form-field full">
-              <label className="form-label">Connection Name</label>
+              <label className="form-label">{t("connModal.connectionName")}</label>
               <input
                 type="text"
                 className="input"
-                placeholder={`e.g. billing-${driver}-${envTier}`}
+                placeholder={t("connModal.connectionNamePlaceholder", { driver, env: envTier })}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -456,12 +460,12 @@ export const ConnectionModal: React.FC = () => {
             {driver === "sqlite" ? (
               <>
                 <div className="form-field full">
-                  <label className="form-label">SQLite File Path (or :memory:)</label>
+                  <label className="form-label">{t("connModal.sqlitePath")}</label>
                   <div style={{ display: "flex", gap: 6 }}>
                     <input
                       type="text"
                       className="input mono"
-                      placeholder="/path/to/app.sqlite or :memory:"
+                      placeholder={t("connModal.sqlitePathPlaceholder")}
                       value={sqlitePath}
                       onChange={(e) => setSqlitePath(e.target.value)}
                     />
@@ -470,14 +474,14 @@ export const ConnectionModal: React.FC = () => {
                       className="btn"
                       onClick={() =>
                         void nativeBridge
-                          .pickFile("Select SQLite Database", [
+                          .pickFile(t("connModal.pickSqliteTitle"), [
                             { name: "SQLite", extensions: ["sqlite", "sqlite3", "db"] },
                           ])
                           .then((p) => p && setSqlitePath(p))
                       }
                     >
                       <FolderOpen size={13} />
-                      Browse
+                      {t("common.browse")}
                     </button>
                   </div>
                 </div>
@@ -495,13 +499,13 @@ export const ConnectionModal: React.FC = () => {
                     checked={sqliteReadOnly}
                     onChange={(e) => setSqliteReadOnly(e.target.checked)}
                   />
-                  Open SQLite database in read-only mode
+                  {t("connModal.sqliteReadOnly")}
                 </label>
               </>
             ) : (
               <>
                 <div className="form-field">
-                  <label className="form-label">Host</label>
+                  <label className="form-label">{t("connModal.host")}</label>
                   <input
                     type="text"
                     className="input mono"
@@ -510,7 +514,7 @@ export const ConnectionModal: React.FC = () => {
                   />
                 </div>
                 <div className="form-field">
-                  <label className="form-label">Port</label>
+                  <label className="form-label">{t("connModal.port")}</label>
                   <input
                     type="number"
                     className="input mono"
@@ -519,7 +523,7 @@ export const ConnectionModal: React.FC = () => {
                   />
                 </div>
                 <div className="form-field">
-                  <label className="form-label">Username</label>
+                  <label className="form-label">{t("connModal.username")}</label>
                   <input
                     type="text"
                     className="input mono"
@@ -530,12 +534,12 @@ export const ConnectionModal: React.FC = () => {
                 <div className="form-field">
                   <label className="form-label" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                     <KeyRound size={11} />
-                    Password (Stored in Kernel Vault)
+                    {t("connModal.password")}
                   </label>
                   <input
                     type="password"
                     className="input mono"
-                    placeholder="Stored encrypted; never saved plaintext"
+                    placeholder={t("connModal.passwordPlaceholder")}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
@@ -544,7 +548,7 @@ export const ConnectionModal: React.FC = () => {
                 {driver === "redis" ? (
                   <>
                     <div className="form-field">
-                      <label className="form-label">Redis DB Index (0–15)</label>
+                      <label className="form-label">{t("connModal.redisDbIndex")}</label>
                       <input
                         type="number"
                         min={0}
@@ -555,7 +559,7 @@ export const ConnectionModal: React.FC = () => {
                       />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Key Prefix Separator</label>
+                      <label className="form-label">{t("connModal.redisKeySep")}</label>
                       <input
                         type="text"
                         className="input mono"
@@ -566,7 +570,7 @@ export const ConnectionModal: React.FC = () => {
                   </>
                 ) : (
                   <div className="form-field">
-                    <label className="form-label">Default Database</label>
+                    <label className="form-label">{t("connModal.defaultDb")}</label>
                     <input
                       type="text"
                       className="input mono"
@@ -577,26 +581,25 @@ export const ConnectionModal: React.FC = () => {
                 )}
 
                 <div className="form-field">
-                  <label className="form-label">TLS Mode</label>
+                  <label className="form-label">{t("connModal.tlsMode")}</label>
                   <select className="select" value={tlsMode} onChange={(e) => setTlsMode(e.target.value)}>
-                    <option value="disable">disable</option>
-                    {driver !== "redis" && <option value="prefer">prefer</option>}
-                    <option value="require">require</option>
+                    <option value="disable">{t("connModal.tlsDisable")}</option>
+                    {driver !== "redis" && <option value="prefer">{t("connModal.tlsPrefer")}</option>}
+                    <option value="require">{t("connModal.tlsRequire")}</option>
                   </select>
                 </div>
 
                 <div className="form-field full">
-                  <label className="form-label">Vault Secret Key Name (optional override)</label>
+                  <label className="form-label">{t("connModal.vaultKeyOverride")}</label>
                   <input
                     type="text"
                     className="input mono"
-                    placeholder="auto-generated if blank (e.g. db_postgres_prod_password)"
+                    placeholder={t("connModal.vaultKeyPlaceholder")}
                     value={secretKeyName}
                     onChange={(e) => setSecretKeyName(e.target.value)}
                   />
                 </div>
 
-                {/* Optional SSH Tunnel */}
                 <div className="form-field full">
                   <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
                     <input
@@ -604,14 +607,14 @@ export const ConnectionModal: React.FC = () => {
                       checked={useSshTunnel}
                       onChange={(e) => setUseSshTunnel(e.target.checked)}
                     />
-                    Connect via SSH Bastion Tunnel
+                    {t("connModal.useSshTunnel")}
                   </label>
                 </div>
 
                 {useSshTunnel && (
                   <>
                     <div className="form-field">
-                      <label className="form-label">SSH Bastion Host</label>
+                      <label className="form-label">{t("connModal.sshHost")}</label>
                       <input
                         type="text"
                         className="input mono"
@@ -621,7 +624,7 @@ export const ConnectionModal: React.FC = () => {
                       />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">SSH Port</label>
+                      <label className="form-label">{t("connModal.sshPort")}</label>
                       <input
                         type="number"
                         className="input mono"
@@ -630,7 +633,7 @@ export const ConnectionModal: React.FC = () => {
                       />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">SSH User</label>
+                      <label className="form-label">{t("connModal.sshUser")}</label>
                       <input
                         type="text"
                         className="input mono"
@@ -639,7 +642,7 @@ export const ConnectionModal: React.FC = () => {
                       />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">SSH Auth Vault Key</label>
+                      <label className="form-label">{t("connModal.sshVaultKey")}</label>
                       <input
                         type="text"
                         className="input mono"
@@ -665,7 +668,7 @@ export const ConnectionModal: React.FC = () => {
                 }}
               >
                 <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--err)" }}>
-                  Production Connection Policy
+                  {t("connModal.prodPolicyTitle")}
                 </div>
                 <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
                   <input
@@ -673,7 +676,7 @@ export const ConnectionModal: React.FC = () => {
                     checked={mcpAuthorizedProdRead}
                     onChange={(e) => setMcpAuthorizedProdRead(e.target.checked)}
                   />
-                  Authorize external MCP AI Agents for Read-Only Schema/EXPLAIN inspection
+                  {t("connModal.prodMcpRead")}
                 </label>
                 <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
                   <input
@@ -681,16 +684,17 @@ export const ConnectionModal: React.FC = () => {
                     checked={allowProdDestructive}
                     onChange={(e) => setAllowProdDestructive(e.target.checked)}
                   />
-                  Permit Destructive SQL on Prod (still requires explicit unlock + strong confirm)
+                  {t("connModal.prodAllowDestructive")}
                 </label>
               </div>
             )}
           </div>
 
           <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-            Driver capabilities: {activeDriverMeta.supportsTransactions ? "Explicit TX · " : ""}
-            {activeDriverMeta.supportsExplain ? "EXPLAIN Plan · " : ""}
-            Vault Zeroize Injection · Audited Execution
+            {t("connModal.driverCapabilities")}{" "}
+            {activeDriverMeta.supportsTransactions ? t("connModal.capExplicitTx") : ""}
+            {activeDriverMeta.supportsExplain ? t("connModal.capExplain") : ""}
+            {t("connModal.capVaultAudit")}
           </div>
 
           {testResult && (
@@ -715,7 +719,7 @@ export const ConnectionModal: React.FC = () => {
 
         <div className="modal-footer">
           <button type="button" className="btn" onClick={closeConnectionModal}>
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -724,7 +728,7 @@ export const ConnectionModal: React.FC = () => {
             onClick={() => void handleTest()}
           >
             <PlugZap size={13} />
-            {testing ? "Testing…" : "Test Connection"}
+            {testing ? t("connModal.testing") : t("connModal.testConnection")}
           </button>
           <button
             type="button"
@@ -732,7 +736,7 @@ export const ConnectionModal: React.FC = () => {
             disabled={saving || testing}
             onClick={() => void handleSave()}
           >
-            {saving ? "Saving…" : "Save Connection"}
+            {saving ? t("connModal.saving") : t("connModal.saveConnection")}
           </button>
         </div>
       </div>

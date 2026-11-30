@@ -8,6 +8,19 @@ import React, {
   useState,
 } from "react";
 import { isTauriRuntime, kovaApi, KovaRpcError, nativeBridge } from "../api/daemon";
+import { I18nProvider, translate } from "../i18n";
+import {
+  DEFAULT_PREFERENCES,
+  LAST_DRAWER_STORAGE_KEY,
+  LAST_SCOPE_STORAGE_KEY,
+  loadStoredPreferences,
+  resolveLocalePreference,
+  resolveThemePreference,
+  sanitizePreferences,
+  saveStoredPreferences,
+  type DesktopPreferences,
+  type ResolvedLocale,
+} from "./preferences";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -88,7 +101,15 @@ export interface KovaStoreValue {
   logs: LogEntry[];
   auditRecords: AuditRecord[];
 
-  // UI Shell state
+  // Unified Preferences & Resolved Locale/Theme
+  preferences: DesktopPreferences;
+  updatePreferences: (patch: Partial<DesktopPreferences>) => void;
+  replacePreferences: (next: DesktopPreferences) => void;
+  resetPreferences: () => void;
+  resolvedLocale: ResolvedLocale;
+  toggleLanguage: () => void;
+
+  // UI Shell state (keeps direct accessors for convenience)
   activeTab: WorkspaceTab;
   setActiveTab: (tab: WorkspaceTab) => void;
   theme: ThemeMode;
@@ -104,12 +125,15 @@ export interface KovaStoreValue {
   setBottomDrawerOpen: (open: boolean) => void;
   bottomDrawerTab: DrawerTab;
   setBottomDrawerTab: (tab: DrawerTab) => void;
+  bottomDrawerHeight: number;
+  setBottomDrawerHeight: (height: number) => void;
   mcpModalOpen: boolean;
   setMcpModalOpen: (open: boolean) => void;
   modulesModalOpen: boolean;
   setModulesModalOpen: (open: boolean) => void;
   quitModalOpen: boolean;
   setQuitModalOpen: (open: boolean) => void;
+  requestQuit: () => void;
   connectionModalState: { open: boolean; prefill?: LocalDbCandidate };
   openConnectionModal: (prefill?: LocalDbCandidate) => void;
   closeConnectionModal: () => void;
@@ -136,15 +160,53 @@ const KovaContext = createContext<KovaStoreValue | null>(null);
 
 const MAX_LOG_ENTRIES = 1000;
 
-function loadStoredString(key: string, fallback: string): string {
+function loadLastScope(): ExecutionScope | null {
   try {
-    return localStorage.getItem(key) || fallback;
+    const raw = localStorage.getItem(LAST_SCOPE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ExecutionScope;
+    if (parsed && typeof parsed === "object" && "kind" in parsed) {
+      return parsed;
+    }
   } catch {
-    return fallback;
+    // ignore storage errors
+  }
+  return null;
+}
+
+function loadLastDrawerState(remember: boolean): { open: boolean; height: number } {
+  if (!remember) return { open: false, height: 230 };
+  try {
+    const raw = localStorage.getItem(LAST_DRAWER_STORAGE_KEY);
+    if (!raw) return { open: false, height: 230 };
+    const parsed = JSON.parse(raw) as { open?: unknown; height?: unknown };
+    return {
+      open: typeof parsed.open === "boolean" ? parsed.open : false,
+      height:
+        typeof parsed.height === "number" && Number.isFinite(parsed.height)
+          ? Math.max(130, Math.min(520, parsed.height))
+          : 230,
+    };
+  } catch {
+    return { open: false, height: 230 };
   }
 }
 
 export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [preferences, setPreferences] = useState<DesktopPreferences>(() => loadStoredPreferences());
+  const [systemTheme, setSystemTheme] = useState<ThemeMode>(() =>
+    resolveThemePreference("system"),
+  );
+
+  const resolvedLocale = useMemo(
+    () => resolveLocalePreference(preferences.locale),
+    [preferences.locale],
+  );
+  const theme: ThemeMode = useMemo(
+    () => (preferences.theme === "system" ? systemTheme : preferences.theme),
+    [preferences.theme, systemTheme],
+  );
+
   const [connectionStatus, setConnectionStatus] = useState<
     "connected" | "reconnecting" | "disconnected"
   >("reconnecting");
@@ -156,7 +218,13 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
   const [worktrees, setWorktrees] = useState<WorktreeRecord[]>([]);
-  const [activeScope, setActiveScopeState] = useState<ExecutionScope>({ kind: "global" });
+  const [activeScope, setActiveScopeState] = useState<ExecutionScope>(() => {
+    const initialPrefs = loadStoredPreferences();
+    if (initialPrefs.startupScope === "global") {
+      return { kind: "global" };
+    }
+    return loadLastScope() ?? { kind: "global" };
+  });
 
   const [services, setServices] = useState<ServiceRuntimeStatus[]>([]);
   const [connections, setConnections] = useState<ConnectionRecord[]>([]);
@@ -175,19 +243,16 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [auditRecords, setAuditRecords] = useState<AuditRecord[]>([]);
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("cockpit");
-  const [theme, setTheme] = useState<ThemeMode>(() =>
-    loadStoredString("kova.theme", "dark") === "light" ? "light" : "dark",
-  );
-  const [preferredIde, setPreferredIdeState] = useState(() =>
-    loadStoredString("kova.preferredIde", ""),
-  );
-  const [terminalFont, setTerminalFontState] = useState(() =>
-    loadStoredString("kova.terminalFont", ""),
-  );
-
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => preferences.defaultTab);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [bottomDrawerOpen, setBottomDrawerOpen] = useState(false);
+  const initialDrawer = useMemo(
+    () => loadLastDrawerState(preferences.rememberBottomDrawer),
+    // Only evaluated on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [bottomDrawerOpen, setBottomDrawerOpen] = useState(initialDrawer.open);
+  const [bottomDrawerHeight, setBottomDrawerHeight] = useState(initialDrawer.height);
   const [bottomDrawerTab, setBottomDrawerTab] = useState<DrawerTab>("logs");
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [modulesModalOpen, setModulesModalOpen] = useState(false);
@@ -204,6 +269,107 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const approvalWaiters = useRef(new Map<string, Array<(decision: ApprovalDecision) => void>>());
   const activeScopeRef = useRef<ExecutionScope>(activeScope);
   activeScopeRef.current = activeScope;
+  const resolvedLocaleRef = useRef<ResolvedLocale>(resolvedLocale);
+  resolvedLocaleRef.current = resolvedLocale;
+  const prefsRef = useRef<DesktopPreferences>(preferences);
+  prefsRef.current = preferences;
+  const servicesRef = useRef<ServiceRuntimeStatus[]>(services);
+  servicesRef.current = services;
+  const ptysRef = useRef<PtySessionInfo[]>(ptys);
+  ptysRef.current = ptys;
+
+  // Watch OS color scheme when theme === "system"
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const update = () => setSystemTheme(mq.matches ? "light" : "dark");
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  // Persist preferences & apply appearance CSS tokens to document root
+  useEffect(() => {
+    saveStoredPreferences(preferences);
+    const root = document.documentElement;
+    root.setAttribute("data-theme", theme);
+    root.setAttribute("data-accent", preferences.accent);
+    root.setAttribute("data-density", preferences.density);
+    root.setAttribute("data-scale", String(preferences.uiScale));
+    if (preferences.monoFont.trim()) {
+      root.style.setProperty(
+        "--font-mono",
+        `${preferences.monoFont.trim()}, var(--font-mono-default)`,
+      );
+    } else {
+      root.style.removeProperty("--font-mono");
+    }
+  }, [preferences, theme]);
+
+  // Synchronize locale to DOM + Tauri native OS menu bar (macOS top-left menu & window title)
+  useEffect(() => {
+    document.documentElement.lang = resolvedLocale;
+    document.title = translate(resolvedLocale, "app.title");
+    if (isTauriRuntime()) {
+      void nativeBridge.setAppLocale(resolvedLocale).catch(() => {});
+    }
+  }, [resolvedLocale]);
+
+  // Synchronize window close confirmation policy to Tauri native window event handler
+  useEffect(() => {
+    if (isTauriRuntime()) {
+      void nativeBridge
+        .setWindowCloseBehavior(preferences.windowCloseBehavior === "ask")
+        .catch(() => {});
+    }
+  }, [preferences.windowCloseBehavior]);
+
+  // Persist bottom drawer state when enabled
+  useEffect(() => {
+    if (!preferences.rememberBottomDrawer) return;
+    try {
+      localStorage.setItem(
+        LAST_DRAWER_STORAGE_KEY,
+        JSON.stringify({ open: bottomDrawerOpen, height: bottomDrawerHeight }),
+      );
+    } catch {
+      // ignore
+    }
+  }, [bottomDrawerOpen, bottomDrawerHeight, preferences.rememberBottomDrawer]);
+
+  const updatePreferences = useCallback((patch: Partial<DesktopPreferences>) => {
+    setPreferences((prev) => sanitizePreferences({ ...prev, ...patch }));
+  }, []);
+
+  const replacePreferences = useCallback((next: DesktopPreferences) => {
+    setPreferences(sanitizePreferences(next));
+  }, []);
+
+  const resetPreferences = useCallback(() => {
+    setPreferences({ ...DEFAULT_PREFERENCES });
+  }, []);
+
+  const toggleLanguage = useCallback(() => {
+    setPreferences((prev) => {
+      const current = resolveLocalePreference(prev.locale);
+      return { ...prev, locale: current === "zh-CN" ? "en" : "zh-CN" };
+    });
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setPreferences((prev) => {
+      const current = prev.theme === "system" ? resolveThemePreference("system") : prev.theme;
+      return { ...prev, theme: current === "dark" ? "light" : "dark" };
+    });
+  }, []);
+
+  const setPreferredIde = useCallback((ide: string) => {
+    setPreferences((prev) => ({ ...prev, preferredIde: ide }));
+  }, []);
+
+  const setTerminalFont = useCallback((font: string) => {
+    setPreferences((prev) => ({ ...prev, terminalFont: font }));
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -220,35 +386,21 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [],
   );
 
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    try {
-      localStorage.setItem("kova.theme", theme);
-    } catch {
-      // ignore storage errors
+  const requestQuit = useCallback(() => {
+    const activeSvcs = servicesRef.current.filter(
+      (s) => s.state === "running" || s.state === "starting",
+    ).length;
+    const activeTerms = ptysRef.current.filter((p) => p.running).length;
+    if (
+      prefsRef.current.skipQuitConfirmWhenIdle &&
+      activeSvcs === 0 &&
+      activeTerms === 0 &&
+      isTauriRuntime()
+    ) {
+      void nativeBridge.quitKovaAndDaemon().catch(() => setQuitModalOpen(true));
+      return;
     }
-  }, [theme]);
-
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  }, []);
-
-  const setPreferredIde = useCallback((ide: string) => {
-    setPreferredIdeState(ide);
-    try {
-      localStorage.setItem("kova.preferredIde", ide);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const setTerminalFont = useCallback((font: string) => {
-    setTerminalFontState(font);
-    try {
-      localStorage.setItem("kova.terminalFont", font);
-    } catch {
-      // ignore
-    }
+    setQuitModalOpen(true);
   }, []);
 
   const refreshWorktrees = useCallback(async (projectId?: string) => {
@@ -274,7 +426,7 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const syncSnapshot = useCallback(async () => {
     if (!isTauriRuntime()) {
       setConnectionStatus("disconnected");
-      setConnectionError("Not running inside Tauri desktop runtime.");
+      setConnectionError(translate(resolvedLocaleRef.current, "store.notTauriRuntime"));
       return;
     }
     setIsSyncing(true);
@@ -288,7 +440,9 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const [overviewRes, checkRes, artRes, modRes, mcpRes, apprRes, auditRes, wtRes] =
         await Promise.all([
           kovaApi.workspaceOverview(),
-          kovaApi.checkList().catch(() => ({ checks: [] as CheckSpec[], reports: [] as TestReport[] })),
+          kovaApi
+            .checkList()
+            .catch(() => ({ checks: [] as CheckSpec[], reports: [] as TestReport[] })),
           kovaApi.artifactList(100).catch(() => ({ artifacts: [] as ArtifactRecord[] })),
           kovaApi.moduleList().catch(() => ({ modules: [] as ModuleInfo[] })),
           kovaApi.mcpToolsList().catch(() => ({ tools: [] as DynamicMcpTool[] })),
@@ -311,9 +465,28 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuditRecords(auditRes.records);
       setWorktrees(wtRes.worktrees);
 
-      // Select first workspace automatically if currently Global with no explicit choice and workspaces exist
       setActiveScopeState((curr) => {
-        if (curr.kind === "global" && overviewRes.workspaces.length > 0) {
+        if (
+          curr.kind === "global" &&
+          prefsRef.current.startupScope === "restore" &&
+          overviewRes.workspaces.length > 0
+        ) {
+          const saved = loadLastScope();
+          if (
+            saved &&
+            saved.kind === "project" &&
+            overviewRes.workspaces.some((w) => w.id === saved.projectId)
+          ) {
+            return saved;
+          }
+          if (
+            saved &&
+            saved.kind === "worktree" &&
+            overviewRes.workspaces.some((w) => w.id === saved.projectId) &&
+            wtRes.worktrees.some((wt) => wt.id === saved.worktreeId)
+          ) {
+            return saved;
+          }
           return { kind: "project", projectId: overviewRes.workspaces[0].id };
         }
         if (
@@ -322,6 +495,14 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ) {
           return overviewRes.workspaces.length > 0
             ? { kind: "project", projectId: overviewRes.workspaces[0].id }
+            : { kind: "global" };
+        }
+        if (
+          curr.kind === "worktree" &&
+          !wtRes.worktrees.some((wt) => wt.id === curr.worktreeId)
+        ) {
+          return overviewRes.workspaces.some((w) => w.id === curr.projectId)
+            ? { kind: "project", projectId: curr.projectId }
             : { kind: "global" };
         }
         return curr;
@@ -334,134 +515,135 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const handleKernelEvent = useCallback(
-    (env: EventEnvelope) => {
-      setLastSeq((prev) => Math.max(prev, env.seq));
-      const ev = env.payload;
+  const handleKernelEvent = useCallback((env: EventEnvelope) => {
+    setLastSeq((prev) => Math.max(prev, env.seq));
+    const ev = env.payload;
 
-      switch (ev.kind) {
-        case "serviceStateChanged":
-          setServices((prev) => {
-            const idx = prev.findIndex((s) => s.specId === ev.status.specId);
-            if (idx >= 0) {
-              const next = [...prev];
-              next[idx] = ev.status;
-              return next;
-            }
-            return [...prev, ev.status];
-          });
-          break;
-
-        case "pipelineUpdated":
-          setPipelineRuns((prev) => {
-            const idx = prev.findIndex((r) => r.runId === ev.run.runId);
-            if (idx >= 0) {
-              const next = [...prev];
-              next[idx] = ev.run;
-              return next;
-            }
-            return [ev.run, ...prev].slice(0, 50);
-          });
-          break;
-
-        case "checkCompleted":
-          setRecentChecks((prev) => [ev.report, ...prev.filter((r) => r.runId !== ev.report.runId)].slice(0, 40));
-          break;
-
-        case "logAppended":
-          setLogs((prev) => {
-            const next = [...prev, ev.entry];
-            return next.length > MAX_LOG_ENTRIES ? next.slice(next.length - MAX_LOG_ENTRIES) : next;
-          });
-          break;
-
-        case "diagnosticUpserted":
-          setDiagnostics((prev) => {
-            const idx = prev.findIndex((d) => d.id === ev.diagnostic.id);
-            if (idx >= 0) {
-              const next = [...prev];
-              next[idx] = ev.diagnostic;
-              return next;
-            }
-            return [ev.diagnostic, ...prev];
-          });
-          break;
-
-        case "diagnosticResolved":
-          setDiagnostics((prev) => prev.filter((d) => d.id !== ev.diagnosticId));
-          break;
-
-        case "ptyOutput": {
-          const handlers = ptyOutputListeners.current.get(ev.sessionId);
-          if (handlers) {
-            handlers.forEach((fn) => fn(ev.dataBase64, env.seq));
+    switch (ev.kind) {
+      case "serviceStateChanged":
+        setServices((prev) => {
+          const idx = prev.findIndex((s) => s.specId === ev.status.specId);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = ev.status;
+            return next;
           }
-          break;
-        }
+          return [...prev, ev.status];
+        });
+        break;
 
-        case "ptyCommandFinished": {
-          const block = ev.block;
-          setPtyBlocksBySession((prev) => {
-            const list = prev[block.sessionId] ?? [];
-            const next = [block, ...list.filter((b) => b.id !== block.id)].slice(0, 50);
-            return { ...prev, [block.sessionId]: next };
-          });
-          const handlers = ptyBlockListeners.current.get(block.sessionId);
-          if (handlers) {
-            handlers.forEach((fn) => fn(block));
+      case "pipelineUpdated":
+        setPipelineRuns((prev) => {
+          const idx = prev.findIndex((r) => r.runId === ev.run.runId);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = ev.run;
+            return next;
           }
-          break;
-        }
+          return [ev.run, ...prev].slice(0, 50);
+        });
+        break;
 
-        case "ptyExited":
-          setPtys((prev) =>
-            prev.map((p) => (p.sessionId === ev.sessionId ? { ...p, running: false } : p)),
-          );
-          break;
+      case "checkCompleted":
+        setRecentChecks((prev) =>
+          [ev.report, ...prev.filter((r) => r.runId !== ev.report.runId)].slice(0, 40),
+        );
+        break;
 
-        case "approvalCreated":
-          setPendingApprovals((prev) => {
-            if (prev.some((a) => a.approvalId === ev.request.approvalId)) return prev;
-            return [ev.request, ...prev];
-          });
-          break;
+      case "logAppended":
+        setLogs((prev) => {
+          const next = [...prev, ev.entry];
+          return next.length > MAX_LOG_ENTRIES
+            ? next.slice(next.length - MAX_LOG_ENTRIES)
+            : next;
+        });
+        break;
 
-        case "approvalDecided": {
-          setPendingApprovals((prev) => prev.filter((a) => a.approvalId !== ev.approvalId));
-          const waiters = approvalWaiters.current.get(ev.approvalId);
-          if (waiters) {
-            approvalWaiters.current.delete(ev.approvalId);
-            waiters.forEach((resolve) => resolve(ev.decision));
+      case "diagnosticUpserted":
+        setDiagnostics((prev) => {
+          const idx = prev.findIndex((d) => d.id === ev.diagnostic.id);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = ev.diagnostic;
+            return next;
           }
-          break;
+          return [ev.diagnostic, ...prev];
+        });
+        break;
+
+      case "diagnosticResolved":
+        setDiagnostics((prev) => prev.filter((d) => d.id !== ev.diagnosticId));
+        break;
+
+      case "ptyOutput": {
+        const handlers = ptyOutputListeners.current.get(ev.sessionId);
+        if (handlers) {
+          handlers.forEach((fn) => fn(ev.dataBase64, env.seq));
         }
-
-        case "workspaceChanged":
-          setWorkspaceRevision((r) => r + 1);
-          break;
-
-        case "moduleStateChanged":
-          setModules((prev) =>
-            prev.map((m) =>
-              m.manifest.id === ev.moduleId ? { ...m, enabled: ev.enabled } : m,
-            ),
-          );
-          void kovaApi
-            .mcpToolsList()
-            .then((r) => setMcpTools(r.tools))
-            .catch(() => {});
-          break;
-
-        case "daemonShuttingDown":
-          setConnectionStatus("disconnected");
-          setConnectionError("kovad daemon is shutting down.");
-          break;
+        break;
       }
-    },
-    [],
-  );
 
-  // Boot initial snapshot + subscribe to Tauri seq event stream and menu shortcuts
+      case "ptyCommandFinished": {
+        const block = ev.block;
+        setPtyBlocksBySession((prev) => {
+          const list = prev[block.sessionId] ?? [];
+          const next = [block, ...list.filter((b) => b.id !== block.id)].slice(0, 50);
+          return { ...prev, [block.sessionId]: next };
+        });
+        const handlers = ptyBlockListeners.current.get(block.sessionId);
+        if (handlers) {
+          handlers.forEach((fn) => fn(block));
+        }
+        break;
+      }
+
+      case "ptyExited":
+        setPtys((prev) =>
+          prev.map((p) => (p.sessionId === ev.sessionId ? { ...p, running: false } : p)),
+        );
+        break;
+
+      case "approvalCreated":
+        setPendingApprovals((prev) => {
+          if (prev.some((a) => a.approvalId === ev.request.approvalId)) return prev;
+          return [ev.request, ...prev];
+        });
+        break;
+
+      case "approvalDecided": {
+        setPendingApprovals((prev) => prev.filter((a) => a.approvalId !== ev.approvalId));
+        const waiters = approvalWaiters.current.get(ev.approvalId);
+        if (waiters) {
+          approvalWaiters.current.delete(ev.approvalId);
+          waiters.forEach((resolve) => resolve(ev.decision));
+        }
+        break;
+      }
+
+      case "workspaceChanged":
+        setWorkspaceRevision((r) => r + 1);
+        break;
+
+      case "moduleStateChanged":
+        setModules((prev) =>
+          prev.map((m) =>
+            m.manifest.id === ev.moduleId ? { ...m, enabled: ev.enabled } : m,
+          ),
+        );
+        void kovaApi
+          .mcpToolsList()
+          .then((r) => setMcpTools(r.tools))
+          .catch(() => {});
+        break;
+
+      case "daemonShuttingDown":
+        setConnectionStatus("disconnected");
+        setConnectionError(translate(resolvedLocaleRef.current, "store.daemonShuttingDown"));
+        break;
+    }
+  }, []);
+
+  // Boot initial snapshot + subscribe to Tauri seq event stream and native menu actions
   useEffect(() => {
     if (!isTauriRuntime()) {
       setConnectionStatus("disconnected");
@@ -472,12 +654,13 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unlisteners: Array<() => void> = [];
 
     void (async () => {
-      const [uEv, uStream, uQuit, uCmd] = await Promise.all([
+      const [uEv, uStream, uQuit, uCmd, uSettings, uTab, uDrawer] = await Promise.all([
         nativeBridge.listenEvents((env) => {
           if (!disposed) handleKernelEvent(env);
         }),
         nativeBridge.listenStreamState((st: StreamStatePayload) => {
           if (disposed) return;
+          const loc = resolvedLocaleRef.current;
           if (st.status === "connected") {
             setConnectionStatus("connected");
             setConnectionError(null);
@@ -485,21 +668,43 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           } else if (st.status === "cursorExpired") {
             setConnectionStatus("connected");
             setConnectionError(null);
-            pushToast("info", "Event stream resynced", "Cursor expired; reloaded full snapshot.");
+            pushToast(
+              "info",
+              translate(loc, "store.streamResynced"),
+              translate(loc, "store.cursorExpired"),
+            );
             void syncSnapshot();
           } else if (st.status === "reconnecting") {
             setConnectionStatus("reconnecting");
             setConnectionError(st.error ?? null);
           } else {
             setConnectionStatus("disconnected");
-            setConnectionError(st.error ?? "kovad disconnected");
+            setConnectionError(st.error ?? translate(loc, "store.daemonDisconnected"));
           }
         }),
         nativeBridge.listenQuitRequested(() => {
-          if (!disposed) setQuitModalOpen(true);
+          if (!disposed) requestQuit();
         }),
         nativeBridge.listenCommandPalette(() => {
           if (!disposed) setCommandPaletteOpen((open) => !open);
+        }),
+        nativeBridge.listenOpenSettings(() => {
+          if (!disposed) setModulesModalOpen(true);
+        }),
+        nativeBridge.listenSwitchTab((tab) => {
+          if (
+            !disposed &&
+            (tab === "cockpit" ||
+              tab === "runtime" ||
+              tab === "database" ||
+              tab === "terminal" ||
+              tab === "git")
+          ) {
+            setActiveTab(tab);
+          }
+        }),
+        nativeBridge.listenToggleDrawer(() => {
+          if (!disposed) setBottomDrawerOpen((prev) => !prev);
         }),
       ]);
 
@@ -508,9 +713,12 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         uStream();
         uQuit();
         uCmd();
+        uSettings();
+        uTab();
+        uDrawer();
         return;
       }
-      unlisteners.push(uEv, uStream, uQuit, uCmd);
+      unlisteners.push(uEv, uStream, uQuit, uCmd, uSettings, uTab, uDrawer);
 
       await syncSnapshot();
     })();
@@ -519,15 +727,18 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [handleKernelEvent, pushToast, syncSnapshot]);
+  }, [handleKernelEvent, pushToast, requestQuit, syncSnapshot]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K (Command Palette), Cmd/Ctrl+J (Bottom Drawer), Cmd/Ctrl+1..5 (Workspaces)
+  // Global keyboard shortcuts: Cmd/Ctrl+, (Settings), Cmd/Ctrl+K (Palette), Cmd/Ctrl+J (Drawer), Cmd/Ctrl+1..5
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
-      if (key === "k") {
+      if (key === ",") {
+        e.preventDefault();
+        setModulesModalOpen((prev) => !prev);
+      } else if (key === "k") {
         e.preventDefault();
         setCommandPaletteOpen((prev) => !prev);
       } else if (key === "j") {
@@ -558,49 +769,67 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setActiveScope = useCallback((scope: ExecutionScope) => {
     setActiveScopeState(scope);
+    try {
+      localStorage.setItem(LAST_SCOPE_STORAGE_KEY, JSON.stringify(scope));
+    } catch {
+      // ignore
+    }
   }, []);
 
   const openWorkspaceFolder = useCallback(
     async (explicitPath?: string) => {
+      const loc = resolvedLocaleRef.current;
       try {
-        const picked = explicitPath ?? (await nativeBridge.pickDirectory("Open Project Workspace"));
+        const picked =
+          explicitPath ??
+          (await nativeBridge.pickDirectory(translate(loc, "store.pickWorkspaceTitle")));
         if (!picked) return;
         const res = await kovaApi.workspaceOpen(picked);
         setWorkspaces((prev) => {
           const filtered = prev.filter((w) => w.id !== res.workspace.id);
           return [res.workspace, ...filtered];
         });
-        setActiveScopeState({ kind: "project", projectId: res.workspace.id });
+        setActiveScope({ kind: "project", projectId: res.workspace.id });
         pushToast(
           "ok",
-          `Opened workspace ${res.workspace.name}`,
+          translate(loc, "store.workspaceOpened", { name: res.workspace.name }),
           res.detections.length > 0
-            ? `Detected ${res.detections.length} module match(es).`
+            ? translate(loc, "store.detectedModules", { count: res.detections.length })
             : res.workspace.rootPath,
         );
         await syncSnapshot();
       } catch (err) {
-        pushToast("err", "Failed opening workspace", err instanceof Error ? err.message : String(err));
+        pushToast(
+          "err",
+          translate(loc, "store.workspaceOpenFail"),
+          err instanceof Error ? err.message : String(err),
+        );
       }
     },
-    [pushToast, syncSnapshot],
+    [pushToast, setActiveScope, syncSnapshot],
   );
 
   const reconnectDaemon = useCallback(async () => {
+    const loc = resolvedLocaleRef.current;
     setConnectionStatus("reconnecting");
     try {
       await nativeBridge.reconnect();
       await syncSnapshot();
-      pushToast("ok", "Connected to kovad");
+      pushToast("ok", translate(loc, "store.daemonConnected"));
     } catch (err) {
       setConnectionStatus("disconnected");
       setConnectionError(err instanceof Error ? err.message : String(err));
-      pushToast("err", "Reconnect failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        translate(loc, "store.reconnectFailed"),
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }, [pushToast, syncSnapshot]);
 
   const decideApproval = useCallback(
     async (approvalId: string, approve: boolean): Promise<ApprovalRequest> => {
+      const loc = resolvedLocaleRef.current;
       const updated = await kovaApi.approvalDecide(approvalId, approve);
       setPendingApprovals((prev) => prev.filter((a) => a.approvalId !== approvalId));
       const waiters = approvalWaiters.current.get(approvalId);
@@ -610,8 +839,11 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       pushToast(
         approve ? "ok" : "warn",
-        approve ? "Action Approved" : "Action Denied",
-        `${updated.action} on ${updated.target}`,
+        translate(loc, approve ? "store.actionApproved" : "store.actionDenied"),
+        translate(loc, "store.approvalDetail", {
+          action: updated.action,
+          target: updated.target,
+        }),
       );
       void refreshAudit();
       return updated;
@@ -624,7 +856,6 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const list = approvalWaiters.current.get(approvalId) ?? [];
       list.push(resolve);
       approvalWaiters.current.set(approvalId, list);
-      // Ensure pending approvals list is fresh so the TrustedApprovalModal shows immediately
       void kovaApi
         .approvalList(true)
         .then((res) => setPendingApprovals(res.approvals))
@@ -674,6 +905,7 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const previewFileAtLocation = useCallback(
     async (filePath: string, line?: number) => {
+      const loc = resolvedLocaleRef.current;
       try {
         const ir = await kovaApi.modulePreview(filePath, activeScopeRef.current);
         setQuickPreview({
@@ -683,7 +915,7 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       } catch (err) {
         const msg = err instanceof KovaRpcError ? err.message : String(err);
-        pushToast("err", `Preview failed for ${filePath}`, msg);
+        pushToast("err", translate(loc, "store.previewFailed", { path: filePath }), msg);
       }
     },
     [pushToast],
@@ -730,13 +962,19 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       pendingApprovals,
       logs,
       auditRecords,
+      preferences,
+      updatePreferences,
+      replacePreferences,
+      resetPreferences,
+      resolvedLocale,
+      toggleLanguage,
       activeTab,
       setActiveTab,
       theme,
       toggleTheme,
-      preferredIde,
+      preferredIde: preferences.preferredIde,
       setPreferredIde,
-      terminalFont,
+      terminalFont: preferences.terminalFont,
       setTerminalFont,
       commandPaletteOpen,
       setCommandPaletteOpen,
@@ -744,12 +982,15 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setBottomDrawerOpen,
       bottomDrawerTab,
       setBottomDrawerTab,
+      bottomDrawerHeight,
+      setBottomDrawerHeight,
       mcpModalOpen,
       setMcpModalOpen,
       modulesModalOpen,
       setModulesModalOpen,
       quitModalOpen,
       setQuitModalOpen,
+      requestQuit,
       connectionModalState,
       openConnectionModal,
       closeConnectionModal,
@@ -797,19 +1038,25 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       pendingApprovals,
       logs,
       auditRecords,
+      preferences,
+      updatePreferences,
+      replacePreferences,
+      resetPreferences,
+      resolvedLocale,
+      toggleLanguage,
       activeTab,
       theme,
       toggleTheme,
-      preferredIde,
       setPreferredIde,
-      terminalFont,
       setTerminalFont,
       commandPaletteOpen,
       bottomDrawerOpen,
       bottomDrawerTab,
+      bottomDrawerHeight,
       mcpModalOpen,
       modulesModalOpen,
       quitModalOpen,
+      requestQuit,
       connectionModalState,
       openConnectionModal,
       closeConnectionModal,
@@ -830,7 +1077,11 @@ export const KovaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ],
   );
 
-  return <KovaContext.Provider value={value}>{children}</KovaContext.Provider>;
+  return (
+    <I18nProvider locale={resolvedLocale}>
+      <KovaContext.Provider value={value}>{children}</KovaContext.Provider>
+    </I18nProvider>
+  );
 };
 
 export function useKovaStore(): KovaStoreValue {

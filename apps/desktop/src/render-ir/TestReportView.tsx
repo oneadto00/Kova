@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { TestCaseStatus, TestReport } from "../types/protocol";
 import { nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
 
 export interface TestReportViewProps {
   report: TestReport;
@@ -23,6 +24,7 @@ export const TestReportView: React.FC<TestReportViewProps> = ({
   onRerunFailed,
   onOpenInIde,
 }) => {
+  const { t } = useI18n();
   const [statusFilter, setStatusFilter] = useState<"all" | TestCaseStatus>("all");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -57,11 +59,13 @@ export const TestReportView: React.FC<TestReportViewProps> = ({
         <div className="ir-toolbar-group">
           <FlaskConical size={14} />
           <span style={{ fontWeight: 600 }}>{report.checkId}</span>
-          <span className="badge badge-ok">{report.passed} passed</span>
+          <span className="badge badge-ok">{t("ir.test.passedBadge", { count: report.passed })}</span>
           <span className={`badge ${report.failed > 0 ? "badge-err" : ""}`}>
-            {report.failed} failed
+            {t("ir.test.failedBadge", { count: report.failed })}
           </span>
-          {report.skipped > 0 && <span className="badge">{report.skipped} skipped</span>}
+          {report.skipped > 0 && (
+            <span className="badge">{t("ir.test.skippedBadge", { count: report.skipped })}</span>
+          )}
           <span className="badge mono">{report.durationMs} ms</span>
         </div>
 
@@ -70,19 +74,26 @@ export const TestReportView: React.FC<TestReportViewProps> = ({
             type="text"
             className="input input-sm"
             style={{ width: 150 }}
-            placeholder="Filter cases…"
+            placeholder={t("ir.test.filterPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           <div className="tab-strip">
-            {(["all", "failed", "passed", "skipped"] as const).map((tab) => (
+            {(
+              [
+                ["all", t("ir.test.tabAll")],
+                ["failed", t("ir.test.tabFailed")],
+                ["passed", t("ir.test.tabPassed")],
+                ["skipped", t("ir.test.tabSkipped")],
+              ] as const
+            ).map(([tab, label]) => (
               <button
                 key={tab}
                 type="button"
                 className={`tab-btn${statusFilter === tab ? " active" : ""}`}
                 onClick={() => setStatusFilter(tab)}
               >
-                {tab}
+                {label}
               </button>
             ))}
           </div>
@@ -93,7 +104,7 @@ export const TestReportView: React.FC<TestReportViewProps> = ({
               onClick={() => onRerunFailed(report.checkId)}
             >
               <RotateCcw size={12} />
-              Rerun Failed
+              {t("ir.test.rerunFailed")}
             </button>
           )}
         </div>
@@ -108,7 +119,7 @@ export const TestReportView: React.FC<TestReportViewProps> = ({
       <div style={{ maxHeight: 420, overflow: "auto", padding: 8, background: "var(--bg-inset)" }}>
         {filteredCases.length === 0 ? (
           <div className="empty-state" style={{ padding: 20 }}>
-            No test cases in this view.
+            {t("ir.test.noCases")}
           </div>
         ) : (
           filteredCases.map((tc) => {

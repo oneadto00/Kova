@@ -223,9 +223,9 @@ describe("Universal Render IR v1 (all 10 primitives)", () => {
     expect(iframe).toBeTruthy();
     expect(iframe?.getAttribute("sandbox")).toBe("");
 
-    fireEvent.click(screen.getByText("Enable Interactive Mode…"));
+    fireEvent.click(screen.getByTestId("safehtml-enable-interactive-btn"));
     expect(screen.getByTestId("safehtml-confirm-banner")).toBeTruthy();
-    fireEvent.click(screen.getByText("Confirm Interactive"));
+    fireEvent.click(screen.getByTestId("safehtml-confirm-interactive-btn"));
     const updatedIframe = container.querySelector("iframe");
     expect(updatedIframe?.getAttribute("sandbox")).toBe("allow-scripts");
   });

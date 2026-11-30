@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Braces, ChevronDown, ChevronRight, Copy, Search } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { JsonValue } from "../types/protocol";
 
 export interface TreeJsonViewProps {
@@ -54,6 +55,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
   forceExpandState,
   onCopy,
 }) => {
+  const { t } = useI18n();
   const [localExpanded, setLocalExpanded] = useState(depth < 2);
   const expandable = isExpandable(value);
   const directMatch = matchesSearch(label, path, value, searchQuery);
@@ -110,7 +112,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
             className="btn btn-ghost btn-xs"
             style={{ padding: 1 }}
             onClick={() => setLocalExpanded((prev) => !prev)}
-            aria-label={expanded ? "Collapse node" : "Expand node"}
+            aria-label={expanded ? t("ir.tree.collapseNode") : t("ir.tree.expandNode")}
           >
             {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
@@ -134,15 +136,15 @@ const TreeNode: React.FC<TreeNodeProps> = ({
         <button
           type="button"
           className="btn btn-ghost btn-xs"
-          title={`Copy path (${path})`}
+          title={t("ir.tree.copyPathTitle", { path })}
           onClick={() => onCopy(path)}
         >
-          path
+          {t("ir.tree.pathBtn")}
         </button>
         <button
           type="button"
           className="btn btn-ghost btn-xs"
-          title="Copy JSON value"
+          title={t("ir.tree.copyValueTitle")}
           onClick={() =>
             onCopy(typeof value === "string" ? value : JSON.stringify(value, null, 2))
           }
@@ -170,13 +172,14 @@ const TreeNode: React.FC<TreeNodeProps> = ({
 };
 
 export const TreeJsonView: React.FC<TreeJsonViewProps> = ({ title, root }) => {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [expandMode, setExpandMode] = useState<"none" | "all" | "collapse">("none");
   const [copiedNote, setCopiedNote] = useState<string | null>(null);
 
   const handleCopy = (text: string) => {
     void navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedNote("Copied");
+    setCopiedNote(t("common.copied"));
     setTimeout(() => setCopiedNote(null), 1200);
   };
 
@@ -185,7 +188,7 @@ export const TreeJsonView: React.FC<TreeJsonViewProps> = ({ title, root }) => {
       <div className="ir-toolbar">
         <div className="ir-toolbar-group">
           <Braces size={14} />
-          <span style={{ fontWeight: 600 }}>{title || "Structured Tree"}</span>
+          <span style={{ fontWeight: 600 }}>{title || t("ir.tree.defaultTitle")}</span>
           {copiedNote && <span className="badge badge-ok">{copiedNote}</span>}
         </div>
         <div className="ir-toolbar-group">
@@ -204,7 +207,7 @@ export const TreeJsonView: React.FC<TreeJsonViewProps> = ({ title, root }) => {
               type="text"
               className="input input-sm"
               style={{ paddingLeft: 25 }}
-              placeholder="Search path / value…"
+              placeholder={t("ir.tree.searchPlaceholder")}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -217,14 +220,14 @@ export const TreeJsonView: React.FC<TreeJsonViewProps> = ({ title, root }) => {
             className="btn btn-xs"
             onClick={() => setExpandMode("all")}
           >
-            Expand All
+            {t("ir.tree.expandAll")}
           </button>
           <button
             type="button"
             className="btn btn-xs"
             onClick={() => setExpandMode("collapse")}
           >
-            Collapse
+            {t("ir.tree.collapse")}
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { BarChart3 } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { ChartSeries, ChartType } from "../types/protocol";
 
 export interface ChartSpecViewProps {
@@ -27,6 +28,7 @@ export const ChartSpecView: React.FC<ChartSpecViewProps> = ({
   yLabel,
   series,
 }) => {
+  const { t } = useI18n();
   const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({});
   const [hovered, setHovered] = useState<{
     seriesName: string;
@@ -134,7 +136,7 @@ export const ChartSpecView: React.FC<ChartSpecViewProps> = ({
 
       <div style={{ padding: "10px 12px", background: "var(--bg-inset)", position: "relative" }}>
         {categories.length === 0 ? (
-          <div className="empty-state">No numeric data points to chart.</div>
+          <div className="empty-state">{t("ir.chart.noData")}</div>
         ) : (
           <svg
             viewBox={`0 0 ${width} ${height}`}

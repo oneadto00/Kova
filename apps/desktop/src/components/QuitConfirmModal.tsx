@@ -1,11 +1,13 @@
 import React, { useState } from "react";
 import { Activity, Database, Power, TerminalSquare, X } from "lucide-react";
 import { nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
 import { useKovaStore } from "../state/store";
 
 export const QuitConfirmModal: React.FC = () => {
   const { quitModalOpen, setQuitModalOpen, services, ptys, connections, daemonStatus, pushToast } =
     useKovaStore();
+  const { t } = useI18n();
   const [quitting, setQuitting] = useState(false);
 
   if (!quitModalOpen) return null;
@@ -27,7 +29,11 @@ export const QuitConfirmModal: React.FC = () => {
       await nativeBridge.quitKovaAndDaemon();
     } catch (err) {
       setQuitting(false);
-      pushToast("err", "Shutdown failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("quit.shutdownFailed"),
+        err instanceof Error ? err.message : String(err),
+      );
     }
   };
 
@@ -37,7 +43,11 @@ export const QuitConfirmModal: React.FC = () => {
         <div className="modal-header">
           <div className="panel-title">
             <Power size={15} style={{ color: "var(--warn)" }} />
-            <span>Quit Kova & Daemon ({daemonStatus ? `PID ${daemonStatus.pid}` : "kovad"})</span>
+            <span>
+              {t("quit.title", {
+                daemon: daemonStatus ? `PID ${daemonStatus.pid}` : "kovad",
+              })}
+            </span>
           </div>
           <button
             type="button"
@@ -50,11 +60,7 @@ export const QuitConfirmModal: React.FC = () => {
         </div>
 
         <div className="modal-body">
-          <p style={{ margin: 0, color: "var(--text-secondary)" }}>
-            Closing the desktop window normally leaves <code className="mono">kovad</code> running
-            so your services, OMZ/p10k terminals, and database sessions survive seamlessly. Choose
-            whether to keep the daemon alive or perform a reverse-DAG graceful stop:
-          </p>
+          <p style={{ margin: 0, color: "var(--text-secondary)" }}>{t("quit.description")}</p>
 
           <div
             style={{
@@ -71,7 +77,7 @@ export const QuitConfirmModal: React.FC = () => {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <Activity size={13} style={{ color: "var(--ok)" }} />
-                Running Services
+                {t("quit.runningServices")}
               </span>
               <span className="badge">{activeServices.length}</span>
             </div>
@@ -84,7 +90,7 @@ export const QuitConfirmModal: React.FC = () => {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <TerminalSquare size={13} style={{ color: "var(--info)" }} />
-                Active Persistent Terminals
+                {t("quit.activeTerminals")}
               </span>
               <span className="badge">{activePtys.length}</span>
             </div>
@@ -97,7 +103,7 @@ export const QuitConfirmModal: React.FC = () => {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <Database size={13} style={{ color: "var(--accent)" }} />
-                Registered Connections
+                {t("quit.registeredConnections")}
               </span>
               <span className="badge">{connections.length}</span>
             </div>
@@ -111,7 +117,7 @@ export const QuitConfirmModal: React.FC = () => {
             disabled={quitting}
             onClick={() => setQuitModalOpen(false)}
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -119,7 +125,7 @@ export const QuitConfirmModal: React.FC = () => {
             disabled={quitting}
             onClick={() => void handleCloseWindowOnly()}
           >
-            Close Window (Keep Daemon)
+            {t("quit.closeKeepDaemon")}
           </button>
           <button
             type="button"
@@ -127,7 +133,7 @@ export const QuitConfirmModal: React.FC = () => {
             disabled={quitting}
             onClick={() => void handleStopAndQuit()}
           >
-            {quitting ? "Stopping kovad…" : "Stop All & Quit Kova"}
+            {quitting ? t("quit.stopping") : t("quit.stopAndQuit")}
           </button>
         </div>
       </div>

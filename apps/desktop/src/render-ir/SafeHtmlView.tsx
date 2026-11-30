@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useI18n } from "../i18n";
 
 export interface SafeHtmlViewProps {
   title?: string;
@@ -58,6 +59,7 @@ export const SafeHtmlView: React.FC<SafeHtmlViewProps> = ({
   mime,
   sandboxFlags,
 }) => {
+  const { t } = useI18n();
   const [interactive, setInteractive] = useState(false);
   const [confirmingInteractive, setConfirmingInteractive] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -74,13 +76,12 @@ export const SafeHtmlView: React.FC<SafeHtmlViewProps> = ({
         <div className="ir-toolbar" style={{ background: "var(--err-soft)", color: "var(--err)" }}>
           <div className="ir-toolbar-group">
             <ShieldAlert size={14} />
-            <span style={{ fontWeight: 600 }}>Blocked Untrusted Preview Origin</span>
+            <span style={{ fontWeight: 600 }}>{t("ir.safeHtml.blockedTitle")}</span>
           </div>
         </div>
         <div className="panel-body">
           <p style={{ margin: 0, color: "var(--text-secondary)" }}>
-            SafeHtml strictly requires a signed <code className="mono">http://127.0.0.1:&lt;port&gt;</code>{" "}
-            read-only preview URL issued by <code className="mono">kovad</code>. Refused URL:
+            {t("ir.safeHtml.blockedDesc")}
           </p>
           <pre
             className="mono"
@@ -109,10 +110,10 @@ export const SafeHtmlView: React.FC<SafeHtmlViewProps> = ({
           ) : (
             <ShieldCheck size={14} style={{ color: "var(--ok)" }} />
           )}
-          <span style={{ fontWeight: 600 }}>{title || "Sandboxed Preview"}</span>
+          <span style={{ fontWeight: 600 }}>{title || t("ir.safeHtml.defaultTitle")}</span>
           <span className="badge">{mime}</span>
           <span className={`badge ${interactive ? "badge-warn" : "badge-ok"}`}>
-            {interactive ? "Interactive Sandbox (Scripts On · No IPC)" : "Static Safe Mode (Scripts Off)"}
+            {interactive ? t("ir.safeHtml.interactiveBadge") : t("ir.safeHtml.staticBadge")}
           </span>
         </div>
 
@@ -121,9 +122,10 @@ export const SafeHtmlView: React.FC<SafeHtmlViewProps> = ({
             <button
               type="button"
               className="btn btn-xs btn-warn"
+              data-testid="safehtml-enable-interactive-btn"
               onClick={() => setConfirmingInteractive(true)}
             >
-              Enable Interactive Mode…
+              {t("ir.safeHtml.enableInteractive")}
             </button>
           ) : (
             <button
@@ -135,46 +137,43 @@ export const SafeHtmlView: React.FC<SafeHtmlViewProps> = ({
                 setReloadNonce((n) => n + 1);
               }}
             >
-              Return to Static Safe Mode
+              {t("ir.safeHtml.returnStatic")}
             </button>
           )}
           <button
             type="button"
             className="btn btn-xs"
             onClick={() => setReloadNonce((n) => n + 1)}
-            title="Reload isolated frame"
+            title={t("ir.safeHtml.reloadTitle")}
           >
             <RefreshCw size={12} />
-            Reload
+            {t("ir.safeHtml.reload")}
           </button>
         </div>
       </div>
 
       {confirmingInteractive && !interactive && (
         <div className="env-guard-banner staging" data-testid="safehtml-confirm-banner">
-          <span>
-            Enabling Interactive Mode runs page JavaScript inside an opaque{" "}
-            <code className="mono">&lt;iframe sandbox=&quot;allow-scripts&quot;&gt;</code> with zero
-            same-origin access and zero Tauri IPC exposure.
-          </span>
+          <span>{t("ir.safeHtml.confirmBanner")}</span>
           <div className="ir-toolbar-group">
             <button
               type="button"
               className="btn btn-xs"
               onClick={() => setConfirmingInteractive(false)}
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="button"
               className="btn btn-xs btn-warn"
+              data-testid="safehtml-confirm-interactive-btn"
               onClick={() => {
                 setInteractive(true);
                 setConfirmingInteractive(false);
                 setReloadNonce((n) => n + 1);
               }}
             >
-              Confirm Interactive
+              {t("ir.safeHtml.confirmInteractive")}
             </button>
           </div>
         </div>
@@ -183,7 +182,7 @@ export const SafeHtmlView: React.FC<SafeHtmlViewProps> = ({
       <iframe
         key={`${previewUrl}-${interactive ? "int" : "static"}-${reloadNonce}`}
         className="ir-safehtml-frame"
-        title={title || "Kova Sandboxed Preview"}
+        title={title || t("ir.safeHtml.defaultTitle")}
         src={previewUrl}
         sandbox={sandboxAttr}
         referrerPolicy="no-referrer"

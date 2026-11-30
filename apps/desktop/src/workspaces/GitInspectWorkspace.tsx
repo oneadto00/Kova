@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { kovaApi, KovaRpcError, nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
 import { ArtifactListView } from "../render-ir/ArtifactListView";
 import { DiffView } from "../render-ir/DiffView";
 import { RenderIrView } from "../render-ir/RenderIrView";
@@ -42,6 +43,7 @@ export const GitInspectWorkspace: React.FC = () => {
     waitForApprovalDecision,
     pushToast,
   } = useKovaStore();
+  const { t } = useI18n();
 
   const [gitStatus, setGitStatus] = useState<GitStatusResp | null>(null);
   const [gitTopo, setGitTopo] = useState<GitTopologyResp | null>(null);
@@ -53,12 +55,10 @@ export const GitInspectWorkspace: React.FC = () => {
   const [mainTab, setMainTab] = useState<"diff" | "topology">("diff");
   const [busy, setBusy] = useState<string | null>(null);
 
-  // New Worktree inline form
   const [wtFormOpen, setWtFormOpen] = useState(false);
   const [wtBranch, setWtBranch] = useState("");
   const [wtPath, setWtPath] = useState("");
 
-  // On-demand Read-Only Document Preview & Conversion Drawer
   const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
   const [docsTab, setDocsTab] = useState<"preview" | "convert">("preview");
   const [previewPath, setPreviewPath] = useState("");
@@ -82,7 +82,7 @@ export const GitInspectWorkspace: React.FC = () => {
         if (err instanceof KovaRpcError && err.isApprovalRequired && err.approvalId) {
           const decision = await waitForApprovalDecision(err.approvalId);
           if (decision !== "approved") {
-            throw new Error("Action cancelled (approval denied).");
+            throw new Error(t("git.toastApprovalCancelled"));
           }
           return await kovaApi.moduleRunTask<T>({
             moduleId: "kova-git",
@@ -95,7 +95,7 @@ export const GitInspectWorkspace: React.FC = () => {
         throw err;
       }
     },
-    [activeScope, waitForApprovalDecision],
+    [activeScope, t, waitForApprovalDecision],
   );
 
   const refreshGit = useCallback(async () => {
@@ -113,7 +113,6 @@ export const GitInspectWorkspace: React.FC = () => {
       setGitStatus(st);
       setGitTopo(topo);
     } catch {
-      // Directory may not be a Git repo; leave UI clean for Docs Preview/Convert
       setGitStatus(null);
       setGitTopo(null);
     } finally {
@@ -138,7 +137,7 @@ export const GitInspectWorkspace: React.FC = () => {
       });
       setGitDiff(res);
     } catch (err) {
-      pushToast("err", "Diff failed", err instanceof Error ? err.message : String(err));
+      pushToast("err", t("git.toastDiffFail"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -150,7 +149,11 @@ export const GitInspectWorkspace: React.FC = () => {
       await runGitTask(stage ? "stage" : "unstage", { paths: [path] });
       await refreshGit();
     } catch (err) {
-      pushToast("err", stage ? "Stage failed" : "Unstage failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        stage ? t("git.toastStageFail") : t("git.toastUnstageFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -163,9 +166,9 @@ export const GitInspectWorkspace: React.FC = () => {
       await runGitTask("commit", { message: commitMsg.trim() });
       setCommitMsg("");
       await refreshGit();
-      pushToast("ok", "Committed changes");
+      pushToast("ok", t("git.toastCommitted"));
     } catch (err) {
-      pushToast("err", "Commit failed", err instanceof Error ? err.message : String(err));
+      pushToast("err", t("git.toastCommitFail"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -175,8 +178,9 @@ export const GitInspectWorkspace: React.FC = () => {
     if (!wtBranch.trim() || !wtPath.trim()) return;
     setBusy("wt-create");
     try {
+      const branchName = wtBranch.trim();
       await runGitTask("worktree_create", {
-        branch: wtBranch.trim(),
+        branch: branchName,
         path: wtPath.trim(),
         createBranch: true,
       });
@@ -184,9 +188,13 @@ export const GitInspectWorkspace: React.FC = () => {
       setWtBranch("");
       setWtPath("");
       await Promise.all([refreshGit(), syncSnapshot()]);
-      pushToast("ok", `Created worktree for branch ${wtBranch.trim()}`);
+      pushToast("ok", t("git.toastWtCreated", { branch: branchName }));
     } catch (err) {
-      pushToast("err", "Worktree create failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("git.toastWtCreateFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -197,9 +205,13 @@ export const GitInspectWorkspace: React.FC = () => {
     try {
       await runGitTask("worktree_remove", { path, force: false });
       await Promise.all([refreshGit(), syncSnapshot()]);
-      pushToast("ok", "Removed worktree", path);
+      pushToast("ok", t("git.toastWtRemoved"), path);
     } catch (err) {
-      pushToast("err", "Worktree remove failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("git.toastWtRemoveFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -215,7 +227,11 @@ export const GitInspectWorkspace: React.FC = () => {
       setDocsDrawerOpen(true);
       setDocsTab("preview");
     } catch (err) {
-      pushToast("err", "Document preview failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("git.toastPreviewFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -237,9 +253,13 @@ export const GitInspectWorkspace: React.FC = () => {
         },
       });
       await syncSnapshot();
-      pushToast("ok", `Converted to ${convFormat.toUpperCase()}`, convOutput.trim());
+      pushToast("ok", t("git.toastConverted", { format: convFormat.toUpperCase() }), convOutput.trim());
     } catch (err) {
-      pushToast("err", "Conversion failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("git.toastConvertFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusy(null);
     }
@@ -254,13 +274,12 @@ export const GitInspectWorkspace: React.FC = () => {
       });
       setDocToolchains(res.toolchains ?? []);
     } catch (err) {
-      pushToast("err", "Probe failed", err instanceof Error ? err.message : String(err));
+      pushToast("err", t("git.toastProbeFail"), err instanceof Error ? err.message : String(err));
     }
   };
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-      {/* Top Action Header */}
       <div
         style={{
           display: "flex",
@@ -274,12 +293,21 @@ export const GitInspectWorkspace: React.FC = () => {
       >
         <div className="ir-toolbar-group">
           <GitBranch size={14} style={{ color: "var(--accent)" }} />
-          <strong>{gitStatus?.branch ?? (gitStatus?.detached ? "DETACHED HEAD" : "Git & Document Inspect")}</strong>
+          <strong>
+            {gitStatus?.branch ?? (gitStatus?.detached ? t("git.detachedHead") : t("git.headerFallback"))}
+          </strong>
           {gitStatus && (
             <>
               <span className="badge mono">↑{gitStatus.ahead} ↓{gitStatus.behind}</span>
               <span className={`badge ${gitStatus.clean ? "badge-ok" : "badge-warn"}`}>
-                {gitStatus.clean ? "Clean" : `${gitStatus.staged.length + gitStatus.unstaged.length + gitStatus.untracked.length} changes`}
+                {gitStatus.clean
+                  ? t("git.clean")
+                  : t("git.changesCount", {
+                      count:
+                        gitStatus.staged.length +
+                        gitStatus.unstaged.length +
+                        gitStatus.untracked.length,
+                    })}
               </span>
             </>
           )}
@@ -295,7 +323,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 onClick={() => void runGitTask("fetch").then(() => refreshGit())}
               >
                 <RefreshCw size={11} />
-                Fetch
+                {t("git.fetch")}
               </button>
               <button
                 type="button"
@@ -304,7 +332,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 onClick={() => void runGitTask("pull").then(() => refreshGit())}
               >
                 <ArrowDownToLine size={11} />
-                Pull
+                {t("git.pull")}
               </button>
               <button
                 type="button"
@@ -313,7 +341,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 onClick={() => void runGitTask("push").then(() => refreshGit())}
               >
                 <ArrowUpFromLine size={11} />
-                Push
+                {t("git.push")}
               </button>
             </>
           )}
@@ -326,14 +354,12 @@ export const GitInspectWorkspace: React.FC = () => {
             }}
           >
             <Eye size={12} />
-            Preview / Convert Docs
+            {t("git.docsDrawerBtn")}
           </button>
         </div>
       </div>
 
-      {/* Main Split: Left Git Changes & Worktrees | Right Diff/Topology + Optional Docs Drawer */}
       <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-        {/* Left Sidebar */}
         <aside
           style={{
             width: 300,
@@ -345,11 +371,10 @@ export const GitInspectWorkspace: React.FC = () => {
             overflow: "auto",
           }}
         >
-          {/* Worktrees Section */}
           <div className="panel-header" style={{ padding: "8px 10px" }}>
             <span className="panel-title" style={{ fontSize: 12 }}>
               <FolderGit2 size={13} style={{ color: "var(--info)" }} />
-              Worktrees ({gitTopo?.worktrees.length ?? worktrees.length})
+              {t("git.worktreesTitle", { count: gitTopo?.worktrees.length ?? worktrees.length })}
             </span>
             <button
               type="button"
@@ -358,7 +383,7 @@ export const GitInspectWorkspace: React.FC = () => {
               onClick={() => setWtFormOpen((o) => !o)}
             >
               <Plus size={11} />
-              Add
+              {t("common.add")}
             </button>
           </div>
 
@@ -366,19 +391,19 @@ export const GitInspectWorkspace: React.FC = () => {
             <div style={{ padding: 8, borderBottom: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: 6 }}>
               <input
                 className="input input-sm mono"
-                placeholder="Branch name (e.g. feat/agent-task)"
+                placeholder={t("git.wtBranchPlaceholder")}
                 value={wtBranch}
                 onChange={(e) => setWtBranch(e.target.value)}
               />
               <input
                 className="input input-sm mono"
-                placeholder="Target directory path"
+                placeholder={t("git.wtPathPlaceholder")}
                 value={wtPath}
                 onChange={(e) => setWtPath(e.target.value)}
               />
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 5 }}>
                 <button type="button" className="btn btn-xs" onClick={() => setWtFormOpen(false)}>
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -386,7 +411,7 @@ export const GitInspectWorkspace: React.FC = () => {
                   disabled={!wtBranch.trim() || !wtPath.trim() || busy !== null}
                   onClick={() => void handleCreateWorktree()}
                 >
-                  Create Worktree
+                  {t("git.createWorktree")}
                 </button>
               </div>
             </div>
@@ -395,7 +420,7 @@ export const GitInspectWorkspace: React.FC = () => {
           <div style={{ padding: 8, borderBottom: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: 5 }}>
             {(gitTopo?.worktrees ?? []).length === 0 ? (
               <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                {activeWorkspace ? "No linked worktrees." : "Open a Git project to manage worktrees."}
+                {activeWorkspace ? t("git.noWorktrees") : t("git.openRepoHint")}
               </div>
             ) : (
               gitTopo!.worktrees.map((wt, idx) => {
@@ -426,7 +451,7 @@ export const GitInspectWorkspace: React.FC = () => {
                               })
                             }
                           >
-                            Focus
+                            {t("git.focus")}
                           </button>
                         )}
                         {idx > 0 && (
@@ -435,7 +460,7 @@ export const GitInspectWorkspace: React.FC = () => {
                             className="btn btn-ghost btn-xs"
                             style={{ color: "var(--err)", padding: 2 }}
                             onClick={() => void handleRemoveWorktree(wt.path)}
-                            title="Remove worktree (Destructive)"
+                            title={t("git.removeWtTitle")}
                           >
                             <Trash2 size={11} />
                           </button>
@@ -461,14 +486,13 @@ export const GitInspectWorkspace: React.FC = () => {
             )}
           </div>
 
-          {/* Working Tree Changes + Commit */}
           {gitStatus && (
             <>
               <div style={{ padding: 8, borderBottom: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: 6 }}>
                 <input
                   type="text"
                   className="input input-sm"
-                  placeholder="Commit message (Conventional Commits)…"
+                  placeholder={t("git.commitPlaceholder")}
                   value={commitMsg}
                   onChange={(e) => setCommitMsg(e.target.value)}
                 />
@@ -479,7 +503,7 @@ export const GitInspectWorkspace: React.FC = () => {
                   onClick={() => void handleCommit()}
                 >
                   <GitCommitHorizontal size={12} />
-                  Commit Staged ({gitStatus.staged.length})
+                  {t("git.commitStaged", { count: gitStatus.staged.length })}
                 </button>
               </div>
 
@@ -487,7 +511,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 {gitStatus.staged.length > 0 && (
                   <div>
                     <div style={{ fontSize: 11, fontWeight: 600, color: "var(--ok)", marginBottom: 4 }}>
-                      Staged ({gitStatus.staged.length})
+                      {t("git.stagedSection", { count: gitStatus.staged.length })}
                     </div>
                     {gitStatus.staged.map((f) => (
                       <div key={`st-${f.path}`} className="ir-tree-row">
@@ -503,7 +527,7 @@ export const GitInspectWorkspace: React.FC = () => {
                           type="button"
                           className="btn btn-ghost btn-xs"
                           onClick={() => void handleStageToggle(f.path, false)}
-                          title="Unstage"
+                          title={t("git.unstageTitle")}
                         >
                           <Minus size={11} />
                         </button>
@@ -515,7 +539,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 {gitStatus.unstaged.length > 0 && (
                   <div>
                     <div style={{ fontSize: 11, fontWeight: 600, color: "var(--warn)", marginBottom: 4 }}>
-                      Modified ({gitStatus.unstaged.length})
+                      {t("git.modifiedSection", { count: gitStatus.unstaged.length })}
                     </div>
                     {gitStatus.unstaged.map((f) => (
                       <div key={`un-${f.path}`} className="ir-tree-row">
@@ -531,7 +555,7 @@ export const GitInspectWorkspace: React.FC = () => {
                           type="button"
                           className="btn btn-ghost btn-xs"
                           onClick={() => void handleStageToggle(f.path, true)}
-                          title="Stage"
+                          title={t("git.stageTitle")}
                         >
                           <Plus size={11} />
                         </button>
@@ -543,7 +567,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 {gitStatus.untracked.length > 0 && (
                   <div>
                     <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginBottom: 4 }}>
-                      Untracked ({gitStatus.untracked.length})
+                      {t("git.untrackedSection", { count: gitStatus.untracked.length })}
                     </div>
                     {gitStatus.untracked.map((path) => (
                       <div key={`ut-${path}`} className="ir-tree-row">
@@ -559,7 +583,7 @@ export const GitInspectWorkspace: React.FC = () => {
                           type="button"
                           className="btn btn-ghost btn-xs"
                           onClick={() => void handleStageToggle(path, true)}
-                          title="Stage"
+                          title={t("git.stageTitle")}
                         >
                           <Plus size={11} />
                         </button>
@@ -572,7 +596,6 @@ export const GitInspectWorkspace: React.FC = () => {
           )}
         </aside>
 
-        {/* Main Center: DiffView & Commit Topology */}
         <div className="section-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <div className="tab-strip">
@@ -582,7 +605,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 onClick={() => setMainTab("diff")}
               >
                 <FileDiff size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-                Zero-Pollution Diff Review
+                {t("git.tabDiff")}
               </button>
               <button
                 type="button"
@@ -590,7 +613,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 onClick={() => setMainTab("topology")}
               >
                 <Network size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-                Branch & Worktree Topology
+                {t("git.tabTopology")}
               </button>
             </div>
 
@@ -598,8 +621,8 @@ export const GitInspectWorkspace: React.FC = () => {
               <div className="ir-toolbar-group">
                 <input
                   className="input input-sm mono"
-                  style={{ width: 110 }}
-                  placeholder="leftRev (HEAD)"
+                  style={{ width: 118 }}
+                  placeholder={t("git.leftRevPlaceholder")}
                   value={leftRev}
                   onChange={(e) => setLeftRev(e.target.value)}
                 />
@@ -607,7 +630,7 @@ export const GitInspectWorkspace: React.FC = () => {
                 <input
                   className="input input-sm mono"
                   style={{ width: 110 }}
-                  placeholder="rightRev"
+                  placeholder={t("git.rightRevPlaceholder")}
                   value={rightRev}
                   onChange={(e) => setRightRev(e.target.value)}
                 />
@@ -616,7 +639,7 @@ export const GitInspectWorkspace: React.FC = () => {
                   className="btn btn-xs btn-primary"
                   onClick={() => void loadDiff(selectedFile ?? undefined, false)}
                 >
-                  Compare
+                  {t("git.compare")}
                 </button>
               </div>
             )}
@@ -632,7 +655,7 @@ export const GitInspectWorkspace: React.FC = () => {
             <DiffView
               title={
                 gitDiff.delegated
-                  ? `${gitDiff.diffView.title || "Document Diff"} (Polymorphic · Zero Worktree Mutation)`
+                  ? `${gitDiff.diffView.title || t("git.docDiffFallback")}${t("git.polymorphicDiffSuffix")}`
                   : gitDiff.diffView.title
               }
               mode={gitDiff.diffView.mode}
@@ -645,25 +668,20 @@ export const GitInspectWorkspace: React.FC = () => {
             <div className="panel">
               <div className="empty-state">
                 <FileDiff size={28} />
-                <strong>Select a changed file or compare Git revisions.</strong>
-                <span style={{ fontSize: 12 }}>
-                  Office & structured documents (<code className="mono">.docx .xlsx .pptx .pdf .json .yaml .csv</code>)
-                  automatically delegate to <code className="mono">kova-docs</code> via in-memory{" "}
-                  <code className="mono">git show</code> without ever mutating your working tree.
-                </span>
+                <strong>{t("git.emptyDiffTitle")}</strong>
+                <span style={{ fontSize: 12 }}>{t("git.emptyDiffDesc")}</span>
                 <button
                   type="button"
                   className="btn btn-xs btn-primary"
                   onClick={() => setDocsDrawerOpen(true)}
                 >
-                  Open Read-Only Document Preview & Converter
+                  {t("git.openDocsBtn")}
                 </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* On-Demand Read-Only Document Preview & Conversion Drawer */}
         {docsDrawerOpen && (
           <aside
             style={{
@@ -684,7 +702,7 @@ export const GitInspectWorkspace: React.FC = () => {
                   onClick={() => setDocsTab("preview")}
                 >
                   <Eye size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-                  Read-Only Preview
+                  {t("git.docsTabPreview")}
                 </button>
                 <button
                   type="button"
@@ -692,7 +710,7 @@ export const GitInspectWorkspace: React.FC = () => {
                   onClick={() => setDocsTab("convert")}
                 >
                   <ArrowRightLeft size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-                  Convert & Transpile
+                  {t("git.docsTabConvert")}
                 </button>
               </div>
               <button
@@ -711,7 +729,7 @@ export const GitInspectWorkspace: React.FC = () => {
                     <input
                       type="text"
                       className="input input-sm mono"
-                      placeholder="Path to MD / DOCX / XLSX / PPTX / PDF / HTML / JSON / CSV / code…"
+                      placeholder={t("git.previewPathPlaceholder")}
                       value={previewPath}
                       onChange={(e) => setPreviewPath(e.target.value)}
                     />
@@ -719,7 +737,7 @@ export const GitInspectWorkspace: React.FC = () => {
                       type="button"
                       className="btn btn-xs"
                       onClick={() =>
-                        void nativeBridge.pickFile("Select Document to Preview").then((p) => {
+                        void nativeBridge.pickFile(t("git.pickPreviewTitle")).then((p) => {
                           if (p) {
                             setPreviewPath(p);
                             void handlePreviewFile(p);
@@ -735,16 +753,14 @@ export const GitInspectWorkspace: React.FC = () => {
                       disabled={!previewPath.trim() || busy !== null}
                       onClick={() => void handlePreviewFile()}
                     >
-                      Preview
+                      {t("common.preview")}
                     </button>
                   </div>
 
                   {previewIr ? (
                     <RenderIrView ir={previewIr} />
                   ) : (
-                    <div className="empty-state">
-                      Pick any local or project document to inspect via Render IR (100% read-only).
-                    </div>
+                    <div className="empty-state">{t("git.previewEmptyHint")}</div>
                   )}
                 </>
               )}
@@ -752,11 +768,11 @@ export const GitInspectWorkspace: React.FC = () => {
               {docsTab === "convert" && (
                 <>
                   <div className="form-field">
-                    <label className="form-label">Input File Path</label>
+                    <label className="form-label">{t("git.inputFileLabel")}</label>
                     <div style={{ display: "flex", gap: 6 }}>
                       <input
                         className="input input-sm mono"
-                        placeholder="/path/to/source.yaml or .md or .docx"
+                        placeholder={t("git.inputFilePlaceholder")}
                         value={convInput}
                         onChange={(e) => setConvInput(e.target.value)}
                       />
@@ -764,7 +780,9 @@ export const GitInspectWorkspace: React.FC = () => {
                         type="button"
                         className="btn btn-xs"
                         onClick={() =>
-                          void nativeBridge.pickFile("Select Source Document").then((p) => p && setConvInput(p))
+                          void nativeBridge
+                            .pickFile(t("git.pickSourceTitle"))
+                            .then((p) => p && setConvInput(p))
                         }
                       >
                         <FolderOpen size={12} />
@@ -774,16 +792,16 @@ export const GitInspectWorkspace: React.FC = () => {
 
                   <div className="form-grid">
                     <div className="form-field">
-                      <label className="form-label">Target Format</label>
+                      <label className="form-label">{t("git.targetFormatLabel")}</label>
                       <select
                         className="select select-sm"
                         value={convFormat}
                         onChange={(e) => setConvFormat(e.target.value)}
                       >
                         <option value="md">Markdown (.md)</option>
-                        <option value="html">Standalone HTML Report (.html)</option>
-                        <option value="docx">Word OOXML (.docx)</option>
-                        <option value="pdf">PDF (via pandoc/typst/soffice)</option>
+                        <option value="html">{t("git.formatHtml")}</option>
+                        <option value="docx">{t("git.formatDocx")}</option>
+                        <option value="pdf">{t("git.formatPdf")}</option>
                         <option value="json">JSON (.json)</option>
                         <option value="yaml">YAML (.yaml)</option>
                         <option value="toml">TOML (.toml)</option>
@@ -791,7 +809,7 @@ export const GitInspectWorkspace: React.FC = () => {
                       </select>
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Output Path</label>
+                      <label className="form-label">{t("git.outputPathLabel")}</label>
                       <input
                         className="input input-sm mono"
                         placeholder="/tmp/output.docx"
@@ -808,7 +826,7 @@ export const GitInspectWorkspace: React.FC = () => {
                         checked={convOverwrite}
                         onChange={(e) => setConvOverwrite(e.target.checked)}
                       />
-                      Allow overwrite existing file
+                      {t("git.allowOverwrite")}
                     </label>
                     <button
                       type="button"
@@ -817,26 +835,26 @@ export const GitInspectWorkspace: React.FC = () => {
                       onClick={() => void handleConvertDoc()}
                     >
                       <ArrowRightLeft size={12} />
-                      Convert & Register Artifact
+                      {t("git.convertAndRegister")}
                     </button>
                   </div>
 
                   {docToolchains.length > 0 && (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                      {docToolchains.map((t) => (
+                      {docToolchains.map((tc) => (
                         <span
-                          key={t.tool}
-                          className={`badge mono ${t.available ? "badge-ok" : "badge-warn"}`}
-                          title={t.available ? t.path : t.installRemediation?.previewCommand}
+                          key={tc.tool}
+                          className={`badge mono ${tc.available ? "badge-ok" : "badge-warn"}`}
+                          title={tc.available ? tc.path : tc.installRemediation?.previewCommand}
                         >
-                          {t.tool}: {t.available ? "ok" : "missing"}
+                          {tc.tool}: {tc.available ? t("common.ready") : t("common.missing")}
                         </span>
                       ))}
                     </div>
                   )}
 
                   <ArtifactListView
-                    title="Generated Artifacts"
+                    title={t("git.generatedArtifacts")}
                     artifacts={artifacts}
                     onPreviewArtifact={(art) => {
                       setPreviewPath(art.path);

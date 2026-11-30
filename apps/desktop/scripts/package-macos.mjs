@@ -8,7 +8,15 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -102,6 +110,15 @@ for (const mod of ["kova-db", "kova-docs", "kova-fullstack", "kova-git"]) {
   if (!existsSync(manifest)) {
     throw new Error(`Missing bundled module manifest inside Kova.app: ${manifest}`);
   }
+}
+
+const infoPlistPath = path.join(bundleRoot, "macos", "Kova.app", "Contents", "Info.plist");
+if (!existsSync(infoPlistPath)) {
+  throw new Error(`Missing Info.plist inside Kova.app: ${infoPlistPath}`);
+}
+const infoPlist = readFileSync(infoPlistPath, "utf8");
+if (!infoPlist.includes("zh_CN") || !infoPlist.includes("CFBundleLocalizations")) {
+  throw new Error(`Info.plist missing zh_CN localization declaration: ${infoPlistPath}`);
 }
 
 console.log(`\n✓ Self-contained macOS Kova.app & .dmg verified under: ${bundleRoot}`);

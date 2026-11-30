@@ -11,6 +11,7 @@ import type {
   ConnectionTestResp,
   DaemonStatusResp,
   DataTablePage,
+  DetectedIdeInfo,
   DetectionMatch,
   DiagnosticItem,
   DoctorRunResp,
@@ -152,6 +153,11 @@ export const nativeBridge = {
   getMcpClientConfig: (target: string): Promise<McpClientConfigResult> =>
     invoke("get_mcp_client_config", { target }),
   getPlatformInfo: (): Promise<PlatformInfo> => invoke("get_platform_info"),
+  getAppLocale: (): Promise<string> => invoke("get_app_locale"),
+  setAppLocale: (locale: string): Promise<string> => invoke("set_app_locale", { locale }),
+  setWindowCloseBehavior: (confirmOnClose: boolean): Promise<void> =>
+    invoke("set_window_close_behavior", { confirmOnClose }),
+  detectInstalledIdes: (): Promise<DetectedIdeInfo[]> => invoke("detect_installed_ides"),
 
   async pickDirectory(title = "Select Workspace Folder"): Promise<string | null> {
     if (!isTauriRuntime()) return null;
@@ -179,6 +185,17 @@ export const nativeBridge = {
 
   listenCommandPalette: (handler: () => void): Promise<UnlistenFn> =>
     listen("kova://open-command-palette", () => handler()),
+
+  listenOpenSettings: (handler: () => void): Promise<UnlistenFn> =>
+    listen("kova://open-settings", () => handler()),
+
+  listenSwitchTab: (handler: (tab: string) => void): Promise<UnlistenFn> =>
+    listen<{ tab?: string }>("kova://switch-tab", (ev) => {
+      if (ev.payload?.tab) handler(ev.payload.tab);
+    }),
+
+  listenToggleDrawer: (handler: () => void): Promise<UnlistenFn> =>
+    listen("kova://toggle-drawer", () => handler()),
 };
 
 // --- Strongly-typed Kova v2 RPC API (100% aligned with crates/kova-protocol/src/lib.rs) ---

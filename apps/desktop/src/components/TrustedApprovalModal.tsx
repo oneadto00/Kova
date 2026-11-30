@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { AlertOctagon, Bot, ShieldAlert, Terminal } from "lucide-react";
+import { useI18n } from "../i18n";
 import { useKovaStore } from "../state/store";
 
 export const TrustedApprovalModal: React.FC = () => {
   const { pendingApprovals, decideApproval, pushToast } = useKovaStore();
+  const { t, envBannerTag, riskLabel, clientLabel } = useI18n();
   const [confirmInput, setConfirmInput] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -29,7 +31,7 @@ export const TrustedApprovalModal: React.FC = () => {
     } catch (err) {
       pushToast(
         "err",
-        "Failed submitting approval decision",
+        t("approval.submitFailed"),
         err instanceof Error ? err.message : String(err),
       );
     } finally {
@@ -42,7 +44,7 @@ export const TrustedApprovalModal: React.FC = () => {
       className="modal-backdrop trusted-layer"
       role="dialog"
       aria-modal="true"
-      aria-label="Kova Trusted Security Approval"
+      aria-label={t("approval.ariaLabel")}
       data-testid="trusted-approval-modal"
     >
       <div
@@ -70,13 +72,15 @@ export const TrustedApprovalModal: React.FC = () => {
             ) : (
               <ShieldAlert size={17} style={{ color: "var(--warn)" }} />
             )}
-            <span>Trusted Security Approval Required</span>
+            <span>{t("approval.title")}</span>
             {pendingApprovals.length > 1 && (
-              <span className="badge badge-err">1 of {pendingApprovals.length}</span>
+              <span className="badge badge-err">
+                {t("approval.queueBadge", { total: pendingApprovals.length })}
+              </span>
             )}
           </div>
           <span className={`badge badge-env-${current.envTier}`}>
-            {current.envTier.toUpperCase()}
+            {envBannerTag(current.envTier)}
           </span>
         </div>
 
@@ -96,10 +100,7 @@ export const TrustedApprovalModal: React.FC = () => {
               }}
             >
               <Bot size={15} />
-              <span>
-                Initiated by external <strong>MCP AI Agent</strong>. External agents can never
-                self-approve; only this trusted local desktop shell can authorize execution.
-              </span>
+              <span>{t("approval.mcpBanner")}</span>
             </div>
           )}
 
@@ -117,25 +118,25 @@ export const TrustedApprovalModal: React.FC = () => {
               border: "1px solid var(--border-subtle)",
             }}
           >
-            <span style={{ color: "var(--text-muted)" }}>Action</span>
+            <span style={{ color: "var(--text-muted)" }}>{t("approval.fieldAction")}</span>
             <span className="mono">{current.action}</span>
-            <span style={{ color: "var(--text-muted)" }}>Target</span>
+            <span style={{ color: "var(--text-muted)" }}>{t("approval.fieldTarget")}</span>
             <span className="mono" style={{ fontWeight: 600 }}>
               {current.target}
             </span>
-            <span style={{ color: "var(--text-muted)" }}>Caller</span>
-            <span className="mono">{current.callerClientKind}</span>
-            <span style={{ color: "var(--text-muted)" }}>Risk Level</span>
+            <span style={{ color: "var(--text-muted)" }}>{t("approval.fieldCaller")}</span>
+            <span>{clientLabel(current.callerClientKind)}</span>
+            <span style={{ color: "var(--text-muted)" }}>{t("approval.fieldRisk")}</span>
             <span>
               <span
                 className={`badge ${
                   current.risk === "destructive" ? "badge-err" : "badge-warn"
                 }`}
               >
-                {current.risk.toUpperCase()}
+                {riskLabel(current.risk)}
               </span>
             </span>
-            <span style={{ color: "var(--text-muted)" }}>Intent Digest</span>
+            <span style={{ color: "var(--text-muted)" }}>{t("approval.fieldDigest")}</span>
             <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
               {current.intentDigest.slice(0, 24)}…
             </span>
@@ -155,7 +156,7 @@ export const TrustedApprovalModal: React.FC = () => {
                 }}
               >
                 <Terminal size={12} />
-                Exact Command / Statement to Execute
+                {t("approval.previewCommand")}
               </div>
               <pre
                 className="mono"
@@ -180,8 +181,8 @@ export const TrustedApprovalModal: React.FC = () => {
           {needsStrongConfirm && (
             <div className="form-field">
               <label className="form-label" style={{ color: "var(--err)" }}>
-                Destructive {current.envTier.toUpperCase()} Confirmation — type{" "}
-                <code className="mono">{confirmExpected}</code> to unlock Approve:
+                {t("approval.strongConfirmPrompt", { env: envBannerTag(current.envTier) })}{" "}
+                <code className="mono">{confirmExpected}</code> {t("approval.strongConfirmSuffix")}
               </label>
               <input
                 type="text"
@@ -202,7 +203,7 @@ export const TrustedApprovalModal: React.FC = () => {
             disabled={busy}
             onClick={() => void handleDecision(false)}
           >
-            Deny Request
+            {t("approval.deny")}
           </button>
           <button
             type="button"
@@ -210,7 +211,7 @@ export const TrustedApprovalModal: React.FC = () => {
             disabled={!canApprove}
             onClick={() => void handleDecision(true)}
           >
-            {busy ? "Submitting…" : "Approve & Authorize"}
+            {busy ? t("approval.submitting") : t("approval.approve")}
           </button>
         </div>
       </div>

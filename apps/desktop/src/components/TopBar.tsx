@@ -8,9 +8,11 @@ import {
   Moon,
   Power,
   RefreshCw,
+  Settings,
   ShieldAlert,
   Sun,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { useKovaStore } from "../state/store";
 
 export const TopBar: React.FC = () => {
@@ -32,10 +34,12 @@ export const TopBar: React.FC = () => {
     toggleTheme,
     setCommandPaletteOpen,
     setMcpModalOpen,
-    setQuitModalOpen,
+    setModulesModalOpen,
+    requestQuit,
     reconnectDaemon,
     syncSnapshot,
   } = useKovaStore();
+  const { t } = useI18n();
 
   const runningServices = services.filter((s) => s.state === "running").length;
   const failedServices = services.filter((s) => s.state === "failed" || s.health === "failing").length;
@@ -52,13 +56,13 @@ export const TopBar: React.FC = () => {
   const healthLabel =
     connectionStatus !== "connected"
       ? connectionStatus === "reconnecting"
-        ? "Connecting kovad…"
-        : "Daemon Offline"
+        ? t("topbar.healthConnecting")
+        : t("topbar.healthOffline")
       : failedServices > 0 || openErrors > 0
-        ? `${openErrors + failedServices} issue(s)`
+        ? t("topbar.healthIssues", { count: openErrors + failedServices })
         : openWarns > 0
-          ? `${openWarns} warning(s)`
-          : "Healthy";
+          ? t("topbar.healthWarnings", { count: openWarns })
+          : t("topbar.healthOk");
 
   const scopeValue =
     activeScope.kind === "global"
@@ -96,19 +100,21 @@ export const TopBar: React.FC = () => {
         <select
           className="select select-sm"
           style={{ width: 220 }}
-          aria-label="Active Workspace Scope"
+          aria-label={t("topbar.scopeAria")}
           value={scopeValue}
           onChange={(e) => handleScopeChange(e.target.value)}
         >
-          <option value="global">Global (Project-less Mode)</option>
+          <option value="global">{t("topbar.scopeGlobal")}</option>
           {workspaces.map((ws) => (
             <React.Fragment key={ws.id}>
-              <option value={`project:${ws.id}`}>Project: {ws.name}</option>
+              <option value={`project:${ws.id}`}>
+                {t("topbar.scopeProject", { name: ws.name })}
+              </option>
               {worktrees
                 .filter((wt) => wt.projectId === ws.id)
                 .map((wt) => (
                   <option key={wt.id} value={`worktree:${ws.id}:${wt.id}`}>
-                    ↳ Worktree: {wt.name} ({wt.branch})
+                    {t("topbar.scopeWorktree", { name: wt.name, branch: wt.branch })}
                   </option>
                 ))}
             </React.Fragment>
@@ -119,10 +125,10 @@ export const TopBar: React.FC = () => {
           type="button"
           className="btn btn-xs"
           onClick={() => void openWorkspaceFolder()}
-          title="Open local project folder"
+          title={t("topbar.openFolderTitle")}
         >
           <FolderPlus size={12} />
-          Open
+          {t("common.open")}
         </button>
 
         <button
@@ -132,8 +138,12 @@ export const TopBar: React.FC = () => {
           onClick={() => (connectionStatus === "connected" ? void syncSnapshot() : void reconnectDaemon())}
           title={
             connectionStatus === "connected"
-              ? `kovad v${daemonStatus?.version ?? ""} (PID ${daemonStatus?.pid ?? "?"}) · seq ${lastSeq} · Click to resync`
-              : "Click to reconnect to kovad"
+              ? t("topbar.daemonTooltipConnected", {
+                  version: daemonStatus?.version ?? "",
+                  pid: daemonStatus?.pid ?? "?",
+                  seq: lastSeq,
+                })
+              : t("topbar.daemonTooltipDisconnected")
           }
         >
           <span className={`status-dot ${healthLevel}`} />
@@ -150,27 +160,27 @@ export const TopBar: React.FC = () => {
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Command size={12} />
-            Quick actions & jump…
+            {t("topbar.quickActionsPlaceholder")}
           </span>
           <span className="kbd">⌘K</span>
         </button>
       </div>
 
       <div className="topbar-right">
-        <span className="badge" title="Active managed services">
+        <span className="badge" title={t("topbar.servicesBadgeTitle")}>
           <Activity size={11} />
-          {runningServices}/{services.length} svc
+          {t("topbar.servicesBadge", { running: runningServices, total: services.length })}
         </span>
 
-        <span className="badge" title="Registered database / remote connections">
+        <span className="badge" title={t("topbar.connectionsBadgeTitle")}>
           <Database size={11} />
-          {connections.length} db
+          {t("topbar.connectionsBadge", { count: connections.length })}
         </span>
 
         {pendingApprovals.length > 0 && (
-          <span className="badge badge-err" title="Pending trusted approvals">
+          <span className="badge badge-err" title={t("topbar.approvalsBadgeTitle")}>
             <ShieldAlert size={11} />
-            {pendingApprovals.length} approval
+            {t("topbar.approvalsBadge", { count: pendingApprovals.length })}
           </span>
         )}
 
@@ -178,7 +188,7 @@ export const TopBar: React.FC = () => {
           type="button"
           className="btn btn-xs"
           onClick={() => setMcpModalOpen(true)}
-          title="Dynamic MCP Server & AI Client Setup"
+          title={t("topbar.mcpTitle")}
         >
           <Cpu size={12} style={{ color: "var(--accent)" }} />
           MCP · {6 + mcpTools.length}
@@ -188,7 +198,7 @@ export const TopBar: React.FC = () => {
           type="button"
           className="btn btn-ghost btn-icon"
           onClick={() => void syncSnapshot()}
-          title="Resync state snapshot from kovad"
+          title={t("topbar.resyncTitle")}
         >
           <RefreshCw size={13} />
         </button>
@@ -196,8 +206,17 @@ export const TopBar: React.FC = () => {
         <button
           type="button"
           className="btn btn-ghost btn-icon"
+          onClick={() => setModulesModalOpen(true)}
+          title={t("topbar.settingsTitle")}
+        >
+          <Settings size={14} />
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
           onClick={toggleTheme}
-          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          title={theme === "dark" ? t("topbar.switchToLight") : t("topbar.switchToDark")}
         >
           {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
         </button>
@@ -205,8 +224,8 @@ export const TopBar: React.FC = () => {
         <button
           type="button"
           className="btn btn-ghost btn-icon"
-          onClick={() => setQuitModalOpen(true)}
-          title="Quit Kova… (inspect active daemon resources)"
+          onClick={requestQuit}
+          title={t("topbar.quitTitle")}
         >
           <Power size={14} />
         </button>

@@ -21,6 +21,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { kovaApi, KovaRpcError } from "../api/daemon";
+import { useI18n } from "../i18n";
 import { ArtifactListView } from "../render-ir/ArtifactListView";
 import { DataTableView } from "../render-ir/DataTableView";
 import { RenderIrView } from "../render-ir/RenderIrView";
@@ -83,9 +84,9 @@ function extractAutocompleteSymbols(raw: JsonValue): string[] {
       if (typeof val.name === "string" && val.name) out.add(val.name);
       if (typeof val.table === "string" && val.table) out.add(val.table);
       if (Array.isArray(val.tables)) {
-        val.tables.forEach((t) => {
-          if (typeof t === "string") out.add(t);
-          else walk(t);
+        val.tables.forEach((tb) => {
+          if (typeof tb === "string") out.add(tb);
+          else walk(tb);
         });
       }
       if (Array.isArray(val.columns)) {
@@ -103,35 +104,59 @@ function extractAutocompleteSymbols(raw: JsonValue): string[] {
   return Array.from(out).sort();
 }
 
+/** Extracts the `;`-delimited SQL statement surrounding `cursorPos`. */
+function extractStatementAtCursor(sql: string, cursorPos: number): string {
+  const clamped = Math.max(0, Math.min(sql.length, cursorPos));
+  let start = 0;
+  let end = sql.length;
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === ";" && !inSingle && !inDouble) {
+      if (i < clamped) {
+        start = i + 1;
+      } else {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  const slice = sql.slice(start, end).trim();
+  return slice || sql.trim();
+}
+
 export const DatabaseWorkspace: React.FC = () => {
   const {
     activeScope,
     connections,
+    preferences,
     openConnectionModal,
     syncSnapshot,
     waitForApprovalDecision,
     setQuickPreview,
     pushToast,
   } = useKovaStore();
+  const { t, envLabel, envBannerTag } = useI18n();
 
   const [activeConnId, setActiveConnId] = useState<string | null>(null);
   const [session, setSession] = useState<QuerySessionInfo | null>(null);
   const [openingSession, setOpeningSession] = useState(false);
 
-  // Auto-discovered local DB candidates
   const [candidates, setCandidates] = useState<LocalDbCandidate[]>([]);
   const [discovering, setDiscovering] = useState(false);
 
-  // Schema / Key browser state
   const [rootNodes, setRootNodes] = useState<SchemaNode[]>([]);
   const [childrenByNode, setChildrenByNode] = useState<Record<string, SchemaNode[]>>({});
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
   const [loadingNode, setLoadingNode] = useState<string | null>(null);
   const [redisDb, setRedisDb] = useState(0);
 
-  // Console editor state
   const [statement, setStatement] = useState("SELECT 1 AS ok;");
-  const [maxRows, setMaxRows] = useState(200);
+  const [maxRows, setMaxRows] = useState<number>(preferences.dbDefaultPageSize);
   const [symbols, setSymbols] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [history, setHistory] = useState<string[]>([]);
@@ -140,7 +165,6 @@ export const DatabaseWorkspace: React.FC = () => {
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Execution results state
   const [running, setRunning] = useState(false);
   const [activeExecId, setActiveExecId] = useState<string | null>(null);
   const [resultPage, setResultPage] = useState<DataTablePage | null>(null);
@@ -157,12 +181,15 @@ export const DatabaseWorkspace: React.FC = () => {
   const [exportedArtifacts, setExportedArtifacts] = useState<ArtifactRecord[]>([]);
   const [nowTick, setNowTick] = useState(Date.now());
 
+  useEffect(() => {
+    setMaxRows(preferences.dbDefaultPageSize);
+  }, [preferences.dbDefaultPageSize]);
+
   const activeConn = useMemo(
     () => connections.find((c) => c.id === activeConnId) ?? null,
     [connections, activeConnId],
   );
 
-  // Countdown tick for time-limited Staging/Prod unlock
   useEffect(() => {
     if (!session?.unlockExpiresAt) return;
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
@@ -177,8 +204,8 @@ export const DatabaseWorkspace: React.FC = () => {
     session !== null &&
     session.mode === "readWrite" &&
     (!isProtectedTier || unlockRemainingSecs > 0);
+  const unlockMins = Math.round(preferences.dbUnlockDurationSecs / 60);
 
-  // Open a governed QuerySession whenever user selects a connection
   const selectConnection = useCallback(
     async (conn: ConnectionRecord) => {
       setActiveConnId(conn.id);
@@ -207,11 +234,9 @@ export const DatabaseWorkspace: React.FC = () => {
           setStatement("SELECT 1 AS ok;");
         }
 
-        // Lazy-load root schema / key nodes
         const tree = await kovaApi.querySchemaTree(opened.sessionId);
         setRootNodes(tree.nodes);
 
-        // Load schema autocomplete symbols in background
         void kovaApi
           .moduleRunTask<JsonValue>({
             moduleId: "kova-db",
@@ -225,17 +250,16 @@ export const DatabaseWorkspace: React.FC = () => {
         setSession(null);
         pushToast(
           "err",
-          `Failed opening session for ${conn.name}`,
+          t("db.toastSessionFail", { name: conn.name }),
           err instanceof Error ? err.message : String(err),
         );
       } finally {
         setOpeningSession(false);
       }
     },
-    [activeScope, pushToast, session],
+    [activeScope, pushToast, session, t],
   );
 
-  // Auto-select first connection if none active
   useEffect(() => {
     if (!activeConnId && connections.length > 0) {
       void selectConnection(connections[0]);
@@ -253,9 +277,13 @@ export const DatabaseWorkspace: React.FC = () => {
       });
       const list = res.candidates ?? [];
       setCandidates(list);
-      pushToast("ok", `Discovered ${list.length} local database candidate(s)`);
+      pushToast("ok", t("db.toastDiscovered", { count: list.length }));
     } catch (err) {
-      pushToast("err", "Local DB discovery failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("db.toastDiscoverFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setDiscovering(false);
     }
@@ -275,7 +303,11 @@ export const DatabaseWorkspace: React.FC = () => {
         const res = await kovaApi.querySchemaTree(session.sessionId, node.id);
         setChildrenByNode((prev) => ({ ...prev, [node.id]: res.nodes }));
       } catch (err) {
-        pushToast("err", `Failed expanding ${node.name}`, err instanceof Error ? err.message : String(err));
+        pushToast(
+          "err",
+          t("db.toastExpandFail", { name: node.name }),
+          err instanceof Error ? err.message : String(err),
+        );
       } finally {
         setLoadingNode(null);
       }
@@ -287,10 +319,21 @@ export const DatabaseWorkspace: React.FC = () => {
     if (el && el.selectionStart !== el.selectionEnd) {
       return statement.slice(el.selectionStart, el.selectionEnd).trim();
     }
+    if (
+      el &&
+      preferences.dbEnterExecMode === "currentStatement" &&
+      activeConn?.driver !== "redis"
+    ) {
+      return extractStatementAtCursor(statement, el.selectionStart);
+    }
     return statement.trim();
   };
 
-  const executeStatement = async (explicitSql?: string, approvalId?: string, overrideUnlocked = false) => {
+  const executeStatement = async (
+    explicitSql?: string,
+    approvalId?: string,
+    overrideUnlocked = false,
+  ) => {
     if (!session || !activeConn) return;
     const sql = (explicitSql ?? getActiveStatement()).trim();
     if (!sql) return;
@@ -307,7 +350,7 @@ export const DatabaseWorkspace: React.FC = () => {
         statement: sql,
         opts: {
           maxRows,
-          timeoutMs: 30_000,
+          timeoutMs: preferences.dbQueryTimeoutSecs * 1000,
           readOnlyGuard,
         },
         approvalId,
@@ -322,14 +365,13 @@ export const DatabaseWorkspace: React.FC = () => {
       setHistory((prev) => [sql, ...prev.filter((h) => h !== sql)].slice(0, 25));
     } catch (err) {
       if (err instanceof KovaRpcError && err.isApprovalRequired && err.approvalId) {
-        // Trigger TrustedApprovalModal flow and replay with approvalId once decided
         const decision = await waitForApprovalDecision(err.approvalId);
         if (decision === "approved") {
           await executeStatement(sql, err.approvalId, overrideUnlocked);
           return;
         }
         setExecError({
-          message: "Query execution denied in Trusted Approval Modal.",
+          message: t("db.approvalDeniedError"),
           isReadOnlyLocked: false,
         });
       } else if (err instanceof KovaRpcError && err.isReadOnlyLocked) {
@@ -348,19 +390,22 @@ export const DatabaseWorkspace: React.FC = () => {
   const handleUnlockSession = async (retryLast = false) => {
     if (!session) return;
     try {
-      const updated = await kovaApi.querySessionUnlock(session.sessionId, 300);
+      const updated = await kovaApi.querySessionUnlock(
+        session.sessionId,
+        preferences.dbUnlockDurationSecs,
+      );
       setSession(updated);
       setExecError(null);
       pushToast(
         "warn",
-        `${updated.envTier.toUpperCase()} Write Access Unlocked (5m)`,
-        "Mutations remain audited and high-risk statements still require Trusted Approval.",
+        t("db.toastUnlocked", { env: envBannerTag(updated.envTier), mins: unlockMins }),
+        t("db.toastUnlockedDetail"),
       );
       if (retryLast) {
         await executeStatement(undefined, undefined, true);
       }
     } catch (err) {
-      pushToast("err", "Unlock failed", err instanceof Error ? err.message : String(err));
+      pushToast("err", t("db.toastUnlockFail"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -370,9 +415,9 @@ export const DatabaseWorkspace: React.FC = () => {
       await kovaApi.querySessionClose(session.sessionId);
       const reopened = await kovaApi.querySessionOpen(activeConn.id, "readOnly");
       setSession(reopened);
-      pushToast("ok", "Session re-locked to Read-Only");
+      pushToast("ok", t("db.toastRelocked"));
     } catch (err) {
-      pushToast("err", "Re-lock failed", err instanceof Error ? err.message : String(err));
+      pushToast("err", t("db.toastRelockFail"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -399,7 +444,7 @@ export const DatabaseWorkspace: React.FC = () => {
     if (!activeExecId) return;
     try {
       await kovaApi.queryCancel(activeExecId);
-      pushToast("warn", "Cancellation sent to driver");
+      pushToast("warn", t("db.toastCancelSent"));
     } catch {
       // ignore
     }
@@ -410,9 +455,17 @@ export const DatabaseWorkspace: React.FC = () => {
     try {
       const res = await kovaApi.queryTx(session.sessionId, op);
       setSession((prev) => (prev ? { ...prev, txState: res.txState } : prev));
-      pushToast("info", `Transaction ${op.toUpperCase()}`, `State: ${res.txState}`);
+      pushToast(
+        "info",
+        t("db.toastTxOk", { op: op.toUpperCase() }),
+        t("db.toastTxState", { state: res.txState }),
+      );
     } catch (err) {
-      pushToast("err", `TX ${op} failed`, err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("db.toastTxFail", { op }),
+        err instanceof Error ? err.message : String(err),
+      );
     }
   };
 
@@ -430,7 +483,11 @@ export const DatabaseWorkspace: React.FC = () => {
           : nextPage,
       );
     } catch (err) {
-      pushToast("err", "Fetch next page failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("db.toastNextPageFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setLoadingMore(false);
     }
@@ -442,15 +499,15 @@ export const DatabaseWorkspace: React.FC = () => {
       const art = await kovaApi.queryExportArtifact(activeExecId, format);
       setExportedArtifacts((prev) => [art, ...prev]);
       await syncSnapshot();
-      pushToast("ok", `Exported ${format.toUpperCase()} artifact`, art.path);
+      pushToast("ok", t("db.toastExportOk", { format: format.toUpperCase() }), art.path);
     } catch (err) {
-      pushToast("err", "Export failed", err instanceof Error ? err.message : String(err));
+      pushToast("err", t("db.toastExportFail"), err instanceof Error ? err.message : String(err));
     }
   };
 
   const handlePreviewTableRows = (tableName: string) => {
     const quoted = tableName.includes(".") ? tableName : `"${tableName}"`;
-    const sql = `SELECT * FROM ${quoted} LIMIT 200;`;
+    const sql = `SELECT * FROM ${quoted} LIMIT ${maxRows};`;
     setStatement(sql);
     void executeStatement(sql);
   };
@@ -475,13 +532,12 @@ export const DatabaseWorkspace: React.FC = () => {
         truncated: false,
       });
     } catch (err) {
-      // Fallback for MySQL/PG where table_ddl helper suggests SHOW CREATE TABLE
       if (activeConn.driver === "mysql") {
         const sql = `SHOW CREATE TABLE \`${tableName}\`;`;
         setStatement(sql);
         void executeStatement(sql);
       } else {
-        pushToast("warn", "DDL inspection note", err instanceof Error ? err.message : String(err));
+        pushToast("warn", t("db.toastDdlNote"), err instanceof Error ? err.message : String(err));
       }
     }
   };
@@ -553,7 +609,7 @@ export const DatabaseWorkspace: React.FC = () => {
   const renderSchemaNode = (node: SchemaNode, depth: number) => {
     const isOpen = Boolean(expandedNodes[node.id]);
     const children = childrenByNode[node.id] ?? [];
-    const isTableLike = ["table", "view", "materializedView"].includes(node.kind.toLowerCase());
+    const isTableLike = ["table", "view", "materializedview"].includes(node.kind.toLowerCase());
     const isRedisKey = node.kind.toLowerCase() === "key";
     const meta = (node.metadata && typeof node.metadata === "object" && !Array.isArray(node.metadata)
       ? node.metadata
@@ -596,7 +652,7 @@ export const DatabaseWorkspace: React.FC = () => {
                 type="button"
                 className="btn btn-ghost btn-xs"
                 style={{ padding: "1px 4px" }}
-                title="Preview top 200 rows"
+                title={t("db.previewTopRowsTitle", { n: maxRows })}
                 onClick={(e) => {
                   e.stopPropagation();
                   handlePreviewTableRows(node.name);
@@ -608,7 +664,7 @@ export const DatabaseWorkspace: React.FC = () => {
                 type="button"
                 className="btn btn-ghost btn-xs"
                 style={{ padding: "1px 4px" }}
-                title="Inspect CREATE TABLE DDL"
+                title={t("db.inspectDdlTitle")}
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleInspectTableDdl(node.name);
@@ -621,7 +677,7 @@ export const DatabaseWorkspace: React.FC = () => {
         </div>
         {loadingNode === node.id && (
           <div style={{ paddingLeft: (depth + 1) * 12 + 16, fontSize: 11, color: "var(--text-muted)" }}>
-            Loading…
+            {t("common.loading")}
           </div>
         )}
         {isOpen && children.map((child) => renderSchemaNode(child, depth + 1))}
@@ -631,7 +687,6 @@ export const DatabaseWorkspace: React.FC = () => {
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-      {/* Left Sidebar: Connections + Candidates + Schema/Key Browser */}
       <aside
         style={{
           width: 288,
@@ -646,7 +701,7 @@ export const DatabaseWorkspace: React.FC = () => {
         <div className="panel-header">
           <span className="panel-title">
             <Database size={14} style={{ color: "var(--accent)" }} />
-            Connections
+            {t("db.connectionsTitle")}
           </span>
           <div className="ir-toolbar-group">
             <button
@@ -654,10 +709,10 @@ export const DatabaseWorkspace: React.FC = () => {
               className="btn btn-xs"
               disabled={discovering}
               onClick={() => void handleDiscoverLocal()}
-              title="Auto-discover local DBs from compose.yaml / .env / .sqlite"
+              title={t("db.discoverTitle")}
             >
               <Sparkles size={11} />
-              Discover
+              {t("db.discoverBtn")}
             </button>
             <button
               type="button"
@@ -665,7 +720,7 @@ export const DatabaseWorkspace: React.FC = () => {
               onClick={() => openConnectionModal()}
             >
               <Plus size={11} />
-              New
+              {t("common.new")}
             </button>
           </div>
         </div>
@@ -673,13 +728,13 @@ export const DatabaseWorkspace: React.FC = () => {
         <div style={{ padding: 8, overflow: "auto", maxHeight: "42%", borderBottom: "1px solid var(--border-subtle)" }}>
           {connections.length === 0 ? (
             <div className="empty-state" style={{ padding: 14 }}>
-              <span style={{ fontSize: 12 }}>No connections yet.</span>
+              <span style={{ fontSize: 12 }}>{t("db.noConnections")}</span>
               <button
                 type="button"
                 className="btn btn-xs btn-primary"
                 onClick={() => openConnectionModal()}
               >
-                + New Connection
+                {t("db.newConnectionBtn")}
               </button>
             </div>
           ) : (
@@ -727,7 +782,7 @@ export const DatabaseWorkspace: React.FC = () => {
                         </strong>
                       </span>
                       <span className={`badge badge-env-${conn.envTier}`} style={{ fontSize: 10 }}>
-                        {conn.envTier}
+                        {envLabel(conn.envTier)}
                       </span>
                     </div>
 
@@ -747,7 +802,7 @@ export const DatabaseWorkspace: React.FC = () => {
                           type="button"
                           className="btn btn-ghost btn-xs"
                           style={{ padding: "1px 4px" }}
-                          title="Test connection"
+                          title={t("db.testConnTitle")}
                           onClick={(e) => {
                             e.stopPropagation();
                             void kovaApi
@@ -755,13 +810,19 @@ export const DatabaseWorkspace: React.FC = () => {
                               .then((res) => {
                                 pushToast(
                                   res.healthy ? "ok" : "err",
-                                  res.healthy ? `${conn.name} Healthy` : `${conn.name} Unreachable`,
+                                  res.healthy
+                                    ? t("db.toastHealthy", { name: conn.name })
+                                    : t("db.toastUnreachable", { name: conn.name }),
                                   res.details.latencyMs ? `${res.details.latencyMs} ms` : undefined,
                                 );
                                 return syncSnapshot();
                               })
                               .catch((err) =>
-                                pushToast("err", "Test failed", err instanceof Error ? err.message : String(err)),
+                                pushToast(
+                                  "err",
+                                  t("db.toastTestFail"),
+                                  err instanceof Error ? err.message : String(err),
+                                ),
                               );
                           }}
                         >
@@ -771,7 +832,7 @@ export const DatabaseWorkspace: React.FC = () => {
                           type="button"
                           className="btn btn-ghost btn-xs"
                           style={{ padding: "1px 4px", color: "var(--err)" }}
-                          title="Remove connection"
+                          title={t("db.removeConnTitle")}
                           onClick={(e) => {
                             e.stopPropagation();
                             void kovaApi.connectionRemove(conn.id).then(() => {
@@ -796,7 +857,7 @@ export const DatabaseWorkspace: React.FC = () => {
           {candidates.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginBottom: 4 }}>
-                Discovered Local Candidates ({candidates.length})
+                {t("db.discoveredCandidates", { count: candidates.length })}
               </div>
               {candidates.map((cand, idx) => (
                 <div
@@ -822,7 +883,7 @@ export const DatabaseWorkspace: React.FC = () => {
                     className="btn btn-xs btn-primary"
                     onClick={() => openConnectionModal(cand)}
                   >
-                    Promote
+                    {t("db.promote")}
                   </button>
                 </div>
               ))}
@@ -830,10 +891,9 @@ export const DatabaseWorkspace: React.FC = () => {
           )}
         </div>
 
-        {/* Schema / Redis Key Tree */}
         <div className="panel-header" style={{ padding: "7px 10px" }}>
           <span className="panel-title" style={{ fontSize: 12 }}>
-            {activeConn?.driver === "redis" ? "Redis Key Tree (SCAN)" : "Schema Explorer"}
+            {activeConn?.driver === "redis" ? t("db.redisKeyTree") : t("db.schemaExplorer")}
           </span>
           <div className="ir-toolbar-group">
             {activeConn?.driver === "redis" && (
@@ -866,7 +926,7 @@ export const DatabaseWorkspace: React.FC = () => {
                   setExpandedNodes({});
                 })
               }
-              title="Refresh schema tree"
+              title={t("db.refreshSchemaTitle")}
             >
               <RefreshCw size={11} />
             </button>
@@ -876,15 +936,15 @@ export const DatabaseWorkspace: React.FC = () => {
         <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 6 }}>
           {openingSession ? (
             <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)" }}>
-              Opening query session…
+              {t("db.openingSession")}
             </div>
           ) : !session ? (
             <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)" }}>
-              Select or create a connection to browse tables, columns, or Redis keys.
+              {t("db.selectConnectionHint")}
             </div>
           ) : rootNodes.length === 0 ? (
             <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)" }}>
-              No objects returned. Run a query or create a table.
+              {t("db.noSchemaObjects")}
             </div>
           ) : (
             rootNodes.map((node) => renderSchemaNode(node, 0))
@@ -892,23 +952,21 @@ export const DatabaseWorkspace: React.FC = () => {
         </div>
       </aside>
 
-      {/* Right Main Area: Environment Guard + Resizable SQL/Redis Console & Results */}
       <div
         ref={splitContainerRef}
         style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}
       >
-        {/* High-Visibility Staging / Prod Guardrail Bar */}
         {activeConn && isProtectedTier && (
           <div className={`env-guard-banner ${activeConn.envTier}`} data-testid="db-env-guard-banner">
             <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               {isSessionUnlocked ? <Unlock size={14} /> : <Lock size={14} />}
               <strong>
-                {activeConn.envTier.toUpperCase()} · {activeConn.name}
+                {envBannerTag(activeConn.envTier)} · {activeConn.name}
               </strong>
               <span>
                 {isSessionUnlocked
-                  ? `Temporary Write Unlock active (${unlockRemainingSecs}s remaining · Audited)`
-                  : "Read-Only Lock Active — SELECT / EXPLAIN allowed; mutations blocked until unlocked."}
+                  ? t("db.guardUnlocked", { secs: unlockRemainingSecs })
+                  : t("db.guardLocked")}
               </span>
             </div>
             <div className="ir-toolbar-group">
@@ -919,7 +977,7 @@ export const DatabaseWorkspace: React.FC = () => {
                   onClick={() => void handleUnlockSession(false)}
                 >
                   <Unlock size={11} />
-                  Unlock Write (5m)
+                  {t("db.unlockWrite", { mins: unlockMins })}
                 </button>
               ) : (
                 <button
@@ -928,14 +986,13 @@ export const DatabaseWorkspace: React.FC = () => {
                   onClick={() => void handleRelockReadOnly()}
                 >
                   <Lock size={11} />
-                  Re-Lock Read-Only
+                  {t("db.relockReadOnly")}
                 </button>
               )}
             </div>
           </div>
         )}
 
-        {/* Top Console Pane */}
         <div
           style={{
             height: `${topHeightPct}%`,
@@ -952,10 +1009,10 @@ export const DatabaseWorkspace: React.FC = () => {
                 className="btn btn-xs btn-primary"
                 disabled={!session || running}
                 onClick={() => void executeStatement()}
-                title="Run full or selected query (⌘/Ctrl+Enter)"
+                title={t("db.runTitle")}
               >
                 <Play size={12} />
-                Run (⌘↵)
+                {t("db.runBtn")}
               </button>
               <button
                 type="button"
@@ -973,11 +1030,10 @@ export const DatabaseWorkspace: React.FC = () => {
                   onClick={() => void handleCancel()}
                 >
                   <Square size={11} />
-                  Cancel
+                  {t("common.cancel")}
                 </button>
               )}
 
-              {/* Explicit Transaction Controls (SQL engines) */}
               {activeConn && activeConn.driver !== "redis" && session && (
                 <>
                   <span style={{ width: 1, height: 16, background: "var(--border-default)" }} />
@@ -987,24 +1043,24 @@ export const DatabaseWorkspace: React.FC = () => {
                       className="btn btn-xs"
                       onClick={() => void handleTx("begin")}
                     >
-                      Begin TX
+                      {t("db.beginTx")}
                     </button>
                   ) : (
                     <>
-                      <span className="badge badge-warn">TX ACTIVE</span>
+                      <span className="badge badge-warn">{t("db.txActive")}</span>
                       <button
                         type="button"
                         className="btn btn-xs btn-primary"
                         onClick={() => void handleTx("commit")}
                       >
-                        Commit
+                        {t("db.commitTx")}
                       </button>
                       <button
                         type="button"
                         className="btn btn-xs btn-danger"
                         onClick={() => void handleTx("rollback")}
                       >
-                        Rollback
+                        {t("db.rollbackTx")}
                       </button>
                     </>
                   )}
@@ -1015,14 +1071,16 @@ export const DatabaseWorkspace: React.FC = () => {
             <div className="ir-toolbar-group">
               <select
                 className="select select-sm"
-                style={{ width: 96, padding: "2px 6px" }}
+                style={{ width: 102, padding: "2px 6px" }}
                 value={maxRows}
                 onChange={(e) => setMaxRows(Number(e.target.value))}
-                title="Default row cap per page"
+                title={t("db.pageSizeTitle")}
               >
-                <option value={50}>50 rows</option>
-                <option value={200}>200 rows</option>
-                <option value={500}>500 rows</option>
+                {[50, 100, 200, 500, 1000].map((n) => (
+                  <option key={n} value={n}>
+                    {t("settings.db.rowsOption", { n })}
+                  </option>
+                ))}
               </select>
 
               <div style={{ position: "relative" }}>
@@ -1032,7 +1090,7 @@ export const DatabaseWorkspace: React.FC = () => {
                   onClick={() => setHistoryOpen((o) => !o)}
                 >
                   <History size={12} />
-                  History ({history.length})
+                  {t("db.historyBtn", { count: history.length })}
                 </button>
                 {historyOpen && (
                   <div
@@ -1052,7 +1110,7 @@ export const DatabaseWorkspace: React.FC = () => {
                   >
                     {history.length === 0 ? (
                       <div style={{ padding: 8, fontSize: 12, color: "var(--text-muted)" }}>
-                        No query history yet.
+                        {t("db.noHistory")}
                       </div>
                     ) : (
                       history.map((item, i) => (
@@ -1081,16 +1139,15 @@ export const DatabaseWorkspace: React.FC = () => {
                   type="button"
                   className="btn btn-xs"
                   onClick={() => void handleExport("csv")}
-                  title="Export result as CSV Artifact"
+                  title={t("db.exportCsvTitle")}
                 >
                   <Download size={11} />
-                  Export
+                  {t("common.export")}
                 </button>
               )}
             </div>
           </div>
 
-          {/* Lightweight SQL / Redis Controlled Input Area with Schema Autocomplete */}
           <div style={{ flex: 1, minHeight: 0, position: "relative", display: "flex" }}>
             <textarea
               ref={editorRef}
@@ -1099,8 +1156,8 @@ export const DatabaseWorkspace: React.FC = () => {
               value={statement}
               placeholder={
                 activeConn?.driver === "redis"
-                  ? "Enter Redis command (e.g. SCAN 0 COUNT 50, GET mykey, INFO)…"
-                  : "Enter SQL query (⌘/Ctrl+Enter to run full or highlighted selection)…"
+                  ? t("db.redisPlaceholder")
+                  : t("db.sqlPlaceholder")
               }
               onChange={(e) => {
                 setStatement(e.target.value);
@@ -1164,7 +1221,6 @@ export const DatabaseWorkspace: React.FC = () => {
 
         <div className="split-handle-h" onMouseDown={startVerticalResize} />
 
-        {/* Bottom Results Area */}
         <div
           style={{
             flex: 1,
@@ -1199,7 +1255,7 @@ export const DatabaseWorkspace: React.FC = () => {
                   onClick={() => void handleUnlockSession(true)}
                 >
                   <Unlock size={11} />
-                  Unlock 5m & Retry
+                  {t("db.unlockAndRetry", { mins: unlockMins })}
                 </button>
               )}
             </div>
@@ -1212,7 +1268,7 @@ export const DatabaseWorkspace: React.FC = () => {
                 {resultMeta.durationMs} ms
               </span>
               {resultMeta.affectedRows !== undefined && (
-                <span className="badge">{resultMeta.affectedRows} row(s) affected</span>
+                <span className="badge">{t("db.rowsAffected", { count: resultMeta.affectedRows })}</span>
               )}
               {activeConn && (
                 <span className={`badge badge-env-${activeConn.envTier}`}>
@@ -1230,14 +1286,16 @@ export const DatabaseWorkspace: React.FC = () => {
             resultPage.columns.length === 1 &&
             resultPage.rows.length === 1 &&
             typeof resultPage.rows[0][0] === "object" ? (
-              <TreeJsonView title="Redis Result" root={resultPage.rows[0][0]} />
+              <TreeJsonView title={t("db.redisResultTitle")} root={resultPage.rows[0][0]} />
             ) : (
               <DataTableView
-                title={`${activeConn?.name ?? "Query"} Result`}
+                title={t("db.queryResultTitle", { name: activeConn?.name ?? "SQL" })}
                 page={resultPage}
                 sortable
                 filterable
                 loadingMore={loadingMore}
+                nullDisplay={preferences.dbNullDisplay}
+                maxCellPreviewChars={preferences.dbMaxCellPreviewChars}
                 onFetchPage={(cursor) => void handleFetchNextPage(cursor)}
                 onExport={(fmt) => void handleExport(fmt)}
               />
@@ -1248,14 +1306,14 @@ export const DatabaseWorkspace: React.FC = () => {
             !execError && (
               <div className="empty-state">
                 <Database size={26} />
-                <span>Execute a SQL or Redis command to inspect results, EXPLAIN plans, or export Artifacts.</span>
+                <span>{t("db.emptyResultHint")}</span>
               </div>
             )
           )}
 
           {exportedArtifacts.length > 0 && (
             <ArtifactListView
-              title="Exported Query Artifacts"
+              title={t("db.exportedArtifactsTitle")}
               artifacts={exportedArtifacts}
               onPreviewArtifact={(art) =>
                 void kovaApi

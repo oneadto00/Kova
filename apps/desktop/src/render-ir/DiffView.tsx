@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Columns2, FileDiff, Rows3, TableProperties } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { DiffHunk, DiffMode, JsonValue, StructuredDiffEntry } from "../types/protocol";
 
 export interface DiffViewProps {
@@ -138,6 +139,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
   hunks,
   structuredChanges,
 }) => {
+  const { t } = useI18n();
   const hasHunks = hunks.length > 0;
   const hasStructured = structuredChanges.length > 0;
   const defaultTab: DiffMode =
@@ -170,7 +172,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
       <div className="ir-toolbar">
         <div className="ir-toolbar-group">
           <FileDiff size={14} />
-          <span style={{ fontWeight: 600 }}>{title || "Diff View"}</span>
+          <span style={{ fontWeight: 600 }}>{title || t("ir.diff.defaultTitle")}</span>
           <span className="badge mono">
             {leftLabel} → {rightLabel}
           </span>
@@ -181,7 +183,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
             </>
           )}
           {hasStructured && (
-            <span className="badge badge-info">{structuredChanges.length} structural</span>
+            <span className="badge badge-info">
+              {t("ir.diff.structuralCount", { count: structuredChanges.length })}
+            </span>
           )}
         </div>
 
@@ -192,7 +196,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             onClick={() => setViewMode("unified")}
           >
             <Rows3 size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-            Unified
+            {t("ir.diff.unified")}
           </button>
           <button
             type="button"
@@ -200,7 +204,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             onClick={() => setViewMode("split")}
           >
             <Columns2 size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-            Split
+            {t("ir.diff.split")}
           </button>
           {hasStructured && (
             <button
@@ -209,7 +213,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
               onClick={() => setViewMode("structured")}
             >
               <TableProperties size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-              Structured ({structuredChanges.length})
+              {t("ir.diff.structured", { count: structuredChanges.length })}
             </button>
           )}
         </div>
@@ -218,22 +222,22 @@ export const DiffView: React.FC<DiffViewProps> = ({
       {viewMode === "structured" ? (
         <div className="ir-diff-scroll" style={{ padding: 10 }}>
           {structuredChanges.length === 0 ? (
-            <div className="empty-state">No structural differences detected.</div>
+            <div className="empty-state">{t("ir.diff.noStructured")}</div>
           ) : (
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
               <thead>
                 <tr style={{ background: "var(--bg-elevated)", textAlign: "left" }}>
                   <th style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-default)" }}>
-                    Path
+                    {t("ir.diff.colPath")}
                   </th>
                   <th style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-default)" }}>
-                    Change
+                    {t("ir.diff.colChange")}
                   </th>
                   <th style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-default)" }}>
-                    Before ({leftLabel})
+                    {t("ir.diff.colBefore", { label: leftLabel })}
                   </th>
                   <th style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-default)" }}>
-                    After ({rightLabel})
+                    {t("ir.diff.colAfter", { label: rightLabel })}
                   </th>
                 </tr>
               </thead>
@@ -245,13 +249,19 @@ export const DiffView: React.FC<DiffViewProps> = ({
                       : entry.change === "removed"
                         ? "badge-err"
                         : "badge-warn";
+                  const changeText =
+                    entry.change === "added"
+                      ? t("ir.diff.added")
+                      : entry.change === "removed"
+                        ? t("ir.diff.removed")
+                        : t("ir.diff.modified");
                   return (
                     <tr key={`${entry.path}-${idx}`} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                       <td className="mono" style={{ padding: "6px 8px", verticalAlign: "top" }}>
                         {entry.path}
                       </td>
                       <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
-                        <span className={`badge ${badgeCls}`}>{entry.change}</span>
+                        <span className={`badge ${badgeCls}`}>{changeText}</span>
                       </td>
                       <td
                         className="mono"
@@ -285,7 +295,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
           )}
         </div>
       ) : hunks.length === 0 ? (
-        <div className="empty-state">No textual differences between {leftLabel} and {rightLabel}.</div>
+        <div className="empty-state">
+          {t("ir.diff.noTextual", { left: leftLabel, right: rightLabel })}
+        </div>
       ) : viewMode === "split" ? (
         <div className="ir-diff-scroll">
           {hunks.map((hunk, hIdx) => {

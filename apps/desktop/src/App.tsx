@@ -10,6 +10,7 @@ import { QuitConfirmModal } from "./components/QuitConfirmModal";
 import { TopBar } from "./components/TopBar";
 import { TrustedApprovalModal } from "./components/TrustedApprovalModal";
 import { RenderIrView } from "./render-ir/RenderIrView";
+import { useI18n } from "./i18n";
 import { KovaProvider, useKovaStore } from "./state/store";
 import { CockpitWorkspace } from "./workspaces/CockpitWorkspace";
 import { DatabaseWorkspace } from "./workspaces/DatabaseWorkspace";
@@ -77,6 +78,7 @@ const ToastOverlay: React.FC = () => {
 
 const ShellFrame: React.FC = () => {
   const { activeTab, connectionStatus, connectionError, reconnectDaemon } = useKovaStore();
+  const { t } = useI18n();
 
   return (
     <div className="app-shell">
@@ -89,14 +91,14 @@ const ShellFrame: React.FC = () => {
           role="alert"
         >
           <span>
-            <strong>kovad daemon disconnected:</strong> {connectionError}
+            <strong>{t("app.disconnectedBanner")}</strong> {connectionError}
           </span>
           <button
             type="button"
             className="btn btn-xs btn-primary"
             onClick={() => void reconnectDaemon()}
           >
-            Reconnect / Auto-Spawn kovad
+            {t("app.reconnectDaemon")}
           </button>
         </div>
       )}

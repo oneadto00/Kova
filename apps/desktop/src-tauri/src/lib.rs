@@ -24,6 +24,81 @@ const EVENT_KOVA_ENVELOPE: &str = "kova://event";
 const EVENT_STREAM_STATE: &str = "kova://stream-state";
 const EVENT_REQUEST_QUIT: &str = "kova://request-quit";
 const EVENT_OPEN_COMMAND_PALETTE: &str = "kova://open-command-palette";
+const EVENT_OPEN_SETTINGS: &str = "kova://open-settings";
+const EVENT_SWITCH_TAB: &str = "kova://switch-tab";
+const EVENT_TOGGLE_DRAWER: &str = "kova://toggle-drawer";
+
+const DESKTOP_LOCALE_FILE: &str = "desktop-locale.json";
+
+/// Supported desktop application locales (Simplified Chinese default + English).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppLocale {
+    #[default]
+    ZhCn,
+    En,
+}
+
+impl AppLocale {
+    pub fn from_code(raw: &str) -> Self {
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower == "en" || lower.starts_with("en-") || lower.starts_with("en_") {
+            Self::En
+        } else {
+            Self::ZhCn
+        }
+    }
+
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+            Self::En => "en",
+        }
+    }
+
+    pub fn window_title(self) -> &'static str {
+        match self {
+            Self::ZhCn => "Kova — 工程辅助控制平面",
+            Self::En => "Kova — Engineering Control Plane",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedLocale {
+    locale: String,
+}
+
+fn read_persisted_locale(kova_home: &Path) -> AppLocale {
+    let path = kova_home.join(DESKTOP_LOCALE_FILE);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<PersistedLocale>(&raw).ok())
+        .map(|p| AppLocale::from_code(&p.locale))
+        .unwrap_or_default()
+}
+
+fn write_persisted_locale(kova_home: &Path, locale: AppLocale) -> Result<(), String> {
+    std::fs::create_dir_all(kova_home)
+        .map_err(|e| format!("failed creating kova home directory: {e}"))?;
+    let path = kova_home.join(DESKTOP_LOCALE_FILE);
+    let payload = serde_json::to_string_pretty(&PersistedLocale {
+        locale: locale.as_code().to_string(),
+    })
+    .map_err(|e| format!("failed encoding locale preference: {e}"))?;
+    std::fs::write(path, format!("{payload}\n"))
+        .map_err(|e| format!("failed writing locale preference: {e}"))
+}
+
+/// Detected host external IDE option for R3 handoff & CodeText jump.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedIdeInfo {
+    pub id: String,
+    pub label: String,
+    pub command: String,
+    pub installed: bool,
+}
 
 /// Structured RPC/IPC error serialized cleanly across the Tauri command boundary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,18 +233,39 @@ struct DesktopBridgeState {
     last_seq: AtomicU64,
     stream_cancel: Mutex<Option<watch::Sender<bool>>>,
     shutting_down: AtomicBool,
+    confirm_on_window_close: AtomicBool,
+    bypass_close_confirm: AtomicBool,
+    locale: std::sync::Mutex<AppLocale>,
 }
 
 impl DesktopBridgeState {
     fn new() -> Self {
         let spawn_config = build_spawn_config();
+        let initial_locale = read_persisted_locale(&spawn_config.kova_home);
         Self {
             spawn_config,
             rpc_client: Mutex::new(None),
             last_seq: AtomicU64::new(0),
             stream_cancel: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
+            confirm_on_window_close: AtomicBool::new(false),
+            bypass_close_confirm: AtomicBool::new(false),
+            locale: std::sync::Mutex::new(initial_locale),
         }
+    }
+
+    fn current_locale(&self) -> AppLocale {
+        self.locale
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or(AppLocale::ZhCn)
+    }
+
+    fn set_locale(&self, next: AppLocale) -> Result<(), String> {
+        if let Ok(mut guard) = self.locale.lock() {
+            *guard = next;
+        }
+        write_persisted_locale(&self.spawn_config.kova_home, next)
     }
 
     async fn get_or_connect(&self) -> Result<Arc<IpcClient>, IpcError> {
@@ -726,6 +822,91 @@ fn get_platform_info() -> PlatformInfo {
     }
 }
 
+#[tauri::command]
+fn get_app_locale(state: State<'_, Arc<DesktopBridgeState>>) -> String {
+    state.current_locale().as_code().to_string()
+}
+
+#[tauri::command]
+fn set_app_locale(
+    app: AppHandle,
+    state: State<'_, Arc<DesktopBridgeState>>,
+    locale: String,
+) -> Result<String, String> {
+    let parsed = AppLocale::from_code(&locale);
+    state.set_locale(parsed)?;
+    let menu = build_app_menu(&app, parsed).map_err(|e| e.to_string())?;
+    app.set_menu(menu).map_err(|e| e.to_string())?;
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_title(parsed.window_title());
+    }
+    Ok(parsed.as_code().to_string())
+}
+
+#[tauri::command]
+fn set_window_close_behavior(
+    state: State<'_, Arc<DesktopBridgeState>>,
+    confirm_on_close: bool,
+) -> Result<(), String> {
+    state
+        .confirm_on_window_close
+        .store(confirm_on_close, Ordering::Relaxed);
+    Ok(())
+}
+
+fn executable_exists_on_path(cmd: &str) -> bool {
+    let candidate = Path::new(cmd);
+    if candidate.is_absolute() && candidate.is_file() {
+        return true;
+    }
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names: Vec<String> = if cfg!(windows) {
+        vec![
+            cmd.to_string(),
+            format!("{cmd}.exe"),
+            format!("{cmd}.cmd"),
+            format!("{cmd}.bat"),
+        ]
+    } else {
+        vec![cmd.to_string()]
+    };
+    for dir in std::env::split_paths(&path_var) {
+        for name in &names {
+            if dir.join(name).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[tauri::command]
+fn detect_installed_ides() -> Vec<DetectedIdeInfo> {
+    let presets: &[(&str, &str, &str)] = &[
+        ("vscode", "VS Code", "code"),
+        ("cursor", "Cursor", "cursor"),
+        ("windsurf", "Windsurf", "windsurf"),
+        ("zed", "Zed", "zed"),
+        ("rustrover", "RustRover", "rustrover"),
+        ("idea", "IntelliJ IDEA", "idea"),
+        ("webstorm", "WebStorm", "webstorm"),
+        ("pycharm", "PyCharm", "pycharm"),
+        ("goland", "GoLand", "goland"),
+        ("nvim", "Neovim", "nvim"),
+    ];
+    presets
+        .iter()
+        .map(|(id, label, cmd)| DetectedIdeInfo {
+            id: (*id).to_string(),
+            label: (*label).to_string(),
+            command: (*cmd).to_string(),
+            installed: executable_exists_on_path(cmd),
+        })
+        .collect()
+}
+
 pub fn build_ide_args(
     editor: &str,
     file_path: &str,
@@ -743,6 +924,7 @@ pub fn build_ide_args(
         || lower.ends_with("cursor")
         || lower.ends_with("cursor.exe")
         || lower.ends_with("windsurf")
+        || lower.ends_with("windsurf.exe")
         || lower.ends_with("zed")
     {
         vec!["--goto".to_string(), location]
@@ -750,6 +932,10 @@ pub fn build_ide_args(
         || lower.ends_with("webstorm")
         || lower.ends_with("pycharm")
         || lower.ends_with("rustrover")
+        || lower.ends_with("goland")
+        || lower.ends_with("clion")
+        || lower.ends_with("datagrip")
+        || lower.ends_with("phpstorm")
     {
         let mut args = Vec::new();
         if let Some(l) = line {
@@ -762,6 +948,8 @@ pub fn build_ide_args(
         }
         args.push(file_path.to_string());
         args
+    } else if lower.ends_with("subl") || lower.ends_with("subl.exe") {
+        vec![location]
     } else {
         vec![file_path.to_string()]
     }
@@ -811,41 +999,176 @@ pub fn build_mcp_config_json(target: &str, exe: &str) -> String {
     serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".to_string())
 }
 
-fn build_app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    let cmd_palette = MenuItemBuilder::with_id("open-command-palette", "Command Palette…")
+#[derive(Debug, Clone, Copy)]
+struct AppMenuStrings {
+    about: &'static str,
+    settings: &'static str,
+    command_palette: &'static str,
+    close_keep_daemon: &'static str,
+    #[cfg(target_os = "macos")]
+    hide: &'static str,
+    #[cfg(target_os = "macos")]
+    hide_others: &'static str,
+    #[cfg(target_os = "macos")]
+    show_all: &'static str,
+    quit_kova: &'static str,
+    edit_menu: &'static str,
+    undo: &'static str,
+    redo: &'static str,
+    cut: &'static str,
+    copy: &'static str,
+    paste: &'static str,
+    select_all: &'static str,
+    view_menu: &'static str,
+    tab_cockpit: &'static str,
+    tab_runtime: &'static str,
+    tab_database: &'static str,
+    tab_terminal: &'static str,
+    tab_git: &'static str,
+    toggle_drawer: &'static str,
+}
+
+fn menu_strings_for(locale: AppLocale) -> AppMenuStrings {
+    match locale {
+        AppLocale::ZhCn => AppMenuStrings {
+            about: "关于 Kova",
+            settings: "设置…",
+            command_palette: "命令面板…",
+            close_keep_daemon: "关闭窗口（保持后台运行）",
+            #[cfg(target_os = "macos")]
+            hide: "隐藏 Kova",
+            #[cfg(target_os = "macos")]
+            hide_others: "隐藏其他",
+            #[cfg(target_os = "macos")]
+            show_all: "全部显示",
+            quit_kova: "退出 Kova…",
+            edit_menu: "编辑",
+            undo: "撤销",
+            redo: "重做",
+            cut: "剪切",
+            copy: "拷贝",
+            paste: "粘贴",
+            select_all: "全选",
+            view_menu: "视图",
+            tab_cockpit: "总览与检修",
+            tab_runtime: "运行态",
+            tab_database: "数据库",
+            tab_terminal: "终端",
+            tab_git: "变更与文档",
+            toggle_drawer: "切换控制台抽屉",
+        },
+        AppLocale::En => AppMenuStrings {
+            about: "About Kova",
+            settings: "Settings…",
+            command_palette: "Command Palette…",
+            close_keep_daemon: "Close Window (Keep Daemon Running)",
+            #[cfg(target_os = "macos")]
+            hide: "Hide Kova",
+            #[cfg(target_os = "macos")]
+            hide_others: "Hide Others",
+            #[cfg(target_os = "macos")]
+            show_all: "Show All",
+            quit_kova: "Quit Kova…",
+            edit_menu: "Edit",
+            undo: "Undo",
+            redo: "Redo",
+            cut: "Cut",
+            copy: "Copy",
+            paste: "Paste",
+            select_all: "Select All",
+            view_menu: "View",
+            tab_cockpit: "Cockpit",
+            tab_runtime: "Runtime",
+            tab_database: "Database",
+            tab_terminal: "Terminals",
+            tab_git: "Git & Inspect",
+            toggle_drawer: "Toggle Console Drawer",
+        },
+    }
+}
+
+fn build_app_menu(
+    app: &AppHandle,
+    locale: AppLocale,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let s = menu_strings_for(locale);
+
+    let about_item = PredefinedMenuItem::about(app, Some(s.about), None)?;
+    let settings_item = MenuItemBuilder::with_id("open-settings", s.settings)
+        .accelerator("CmdOrCtrl+,")
+        .build(app)?;
+    let cmd_palette = MenuItemBuilder::with_id("open-command-palette", s.command_palette)
         .accelerator("CmdOrCtrl+K")
         .build(app)?;
-    let close_keep = MenuItemBuilder::with_id(
-        "close-window-keep-daemon",
-        "Close Window (Keep Daemon Running)",
-    )
-    .accelerator("CmdOrCtrl+W")
-    .build(app)?;
-    let quit_kova = MenuItemBuilder::with_id("quit-kova", "Quit Kova…")
+    let close_keep = MenuItemBuilder::with_id("close-window-keep-daemon", s.close_keep_daemon)
+        .accelerator("CmdOrCtrl+W")
+        .build(app)?;
+    let quit_kova = MenuItemBuilder::with_id("quit-kova", s.quit_kova)
         .accelerator("CmdOrCtrl+Q")
         .build(app)?;
 
-    let kova_submenu = SubmenuBuilder::new(app, "Kova")
+    let mut kova_builder = SubmenuBuilder::new(app, "Kova")
+        .item(&about_item)
+        .separator()
+        .item(&settings_item)
         .item(&cmd_palette)
         .separator()
-        .item(&close_keep)
+        .item(&close_keep);
+
+    #[cfg(target_os = "macos")]
+    {
+        kova_builder = kova_builder
+            .separator()
+            .item(&PredefinedMenuItem::hide(app, Some(s.hide))?)
+            .item(&PredefinedMenuItem::hide_others(app, Some(s.hide_others))?)
+            .item(&PredefinedMenuItem::show_all(app, Some(s.show_all))?);
+    }
+
+    let kova_submenu = kova_builder.separator().item(&quit_kova).build()?;
+
+    let edit_submenu = SubmenuBuilder::new(app, s.edit_menu)
+        .item(&PredefinedMenuItem::undo(app, Some(s.undo))?)
+        .item(&PredefinedMenuItem::redo(app, Some(s.redo))?)
         .separator()
-        .item(&quit_kova)
+        .item(&PredefinedMenuItem::cut(app, Some(s.cut))?)
+        .item(&PredefinedMenuItem::copy(app, Some(s.copy))?)
+        .item(&PredefinedMenuItem::paste(app, Some(s.paste))?)
+        .item(&PredefinedMenuItem::select_all(app, Some(s.select_all))?)
         .build()?;
 
-    let edit_submenu = SubmenuBuilder::new(app, "Edit")
-        .item(&PredefinedMenuItem::undo(app, None)?)
-        .item(&PredefinedMenuItem::redo(app, None)?)
+    let tab_cockpit = MenuItemBuilder::with_id("switch-tab-cockpit", s.tab_cockpit)
+        .accelerator("CmdOrCtrl+1")
+        .build(app)?;
+    let tab_runtime = MenuItemBuilder::with_id("switch-tab-runtime", s.tab_runtime)
+        .accelerator("CmdOrCtrl+2")
+        .build(app)?;
+    let tab_database = MenuItemBuilder::with_id("switch-tab-database", s.tab_database)
+        .accelerator("CmdOrCtrl+3")
+        .build(app)?;
+    let tab_terminal = MenuItemBuilder::with_id("switch-tab-terminal", s.tab_terminal)
+        .accelerator("CmdOrCtrl+4")
+        .build(app)?;
+    let tab_git = MenuItemBuilder::with_id("switch-tab-git", s.tab_git)
+        .accelerator("CmdOrCtrl+5")
+        .build(app)?;
+    let toggle_drawer = MenuItemBuilder::with_id("toggle-drawer", s.toggle_drawer)
+        .accelerator("CmdOrCtrl+J")
+        .build(app)?;
+
+    let view_submenu = SubmenuBuilder::new(app, s.view_menu)
+        .item(&tab_cockpit)
+        .item(&tab_runtime)
+        .item(&tab_database)
+        .item(&tab_terminal)
+        .item(&tab_git)
         .separator()
-        .item(&PredefinedMenuItem::cut(app, None)?)
-        .item(&PredefinedMenuItem::copy(app, None)?)
-        .item(&PredefinedMenuItem::paste(app, None)?)
-        .item(&PredefinedMenuItem::select_all(app, None)?)
+        .item(&toggle_drawer)
         .build()?;
 
     MenuBuilder::new(app)
         .item(&kova_submenu)
         .item(&edit_submenu)
+        .item(&view_submenu)
         .build()
 }
 
@@ -862,8 +1185,12 @@ pub fn run() {
             if let Ok(res_dir) = app.path().resource_dir() {
                 ensure_module_dirs_env(Some(&res_dir));
             }
-            if let Ok(menu) = build_app_menu(&handle) {
+            let initial_locale = bridge_state.current_locale();
+            if let Ok(menu) = build_app_menu(&handle, initial_locale) {
                 let _ = app.set_menu(menu);
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_title(initial_locale.window_title());
             }
 
             let state_clone = Arc::clone(&bridge_state);
@@ -875,11 +1202,34 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "open-settings" => {
+                let _ = app.emit(EVENT_OPEN_SETTINGS, json!({}));
+            }
             "open-command-palette" => {
                 let _ = app.emit(EVENT_OPEN_COMMAND_PALETTE, json!({}));
             }
+            "switch-tab-cockpit" => {
+                let _ = app.emit(EVENT_SWITCH_TAB, json!({ "tab": "cockpit" }));
+            }
+            "switch-tab-runtime" => {
+                let _ = app.emit(EVENT_SWITCH_TAB, json!({ "tab": "runtime" }));
+            }
+            "switch-tab-database" => {
+                let _ = app.emit(EVENT_SWITCH_TAB, json!({ "tab": "database" }));
+            }
+            "switch-tab-terminal" => {
+                let _ = app.emit(EVENT_SWITCH_TAB, json!({ "tab": "terminal" }));
+            }
+            "switch-tab-git" => {
+                let _ = app.emit(EVENT_SWITCH_TAB, json!({ "tab": "git" }));
+            }
+            "toggle-drawer" => {
+                let _ = app.emit(EVENT_TOGGLE_DRAWER, json!({}));
+            }
             "close-window-keep-daemon" => {
                 // Closing window preserves resident `kovad` and all managed services/PTYs/sessions.
+                let state = app.state::<Arc<DesktopBridgeState>>();
+                state.bypass_close_confirm.store(true, Ordering::Relaxed);
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.close();
                 }
@@ -890,10 +1240,18 @@ pub fn run() {
             }
             _ => {}
         })
-        .on_window_event(|_window, event| {
+        .on_window_event(|window, event| {
             // Closing the window MUST NEVER stop `kovad`; `kovad` runs detached in its own process group.
-            if let WindowEvent::CloseRequested { .. } = event {
-                // Allow window to close cleanly while `kovad` remains running.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.app_handle().state::<Arc<DesktopBridgeState>>();
+                let bypassed = state.bypass_close_confirm.swap(false, Ordering::Relaxed);
+                if !bypassed
+                    && !state.shutting_down.load(Ordering::Relaxed)
+                    && state.confirm_on_window_close.load(Ordering::Relaxed)
+                {
+                    api.prevent_close();
+                    let _ = window.app_handle().emit(EVENT_REQUEST_QUIT, json!({}));
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -907,6 +1265,10 @@ pub fn run() {
             reveal_in_file_manager,
             get_mcp_client_config,
             get_platform_info,
+            get_app_locale,
+            set_app_locale,
+            set_window_close_behavior,
+            detect_installed_ides,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kova desktop application");
@@ -982,5 +1344,32 @@ mod tests {
         assert!(!is_safe_retry_method(methods::QUERY_EXECUTE));
         assert!(!is_safe_retry_method(methods::REMEDIATION_APPLY));
         assert!(!is_safe_retry_method(methods::DAEMON_SHUTDOWN));
+    }
+
+    #[test]
+    fn app_locale_defaults_to_zh_cn_and_persists_cleanly() {
+        assert_eq!(AppLocale::default(), AppLocale::ZhCn);
+        assert_eq!(AppLocale::from_code("zh-CN"), AppLocale::ZhCn);
+        assert_eq!(AppLocale::from_code("zh"), AppLocale::ZhCn);
+        assert_eq!(AppLocale::from_code("en"), AppLocale::En);
+        assert_eq!(AppLocale::from_code("en-US"), AppLocale::En);
+        assert_eq!(AppLocale::from_code("unknown"), AppLocale::ZhCn);
+
+        let zh = menu_strings_for(AppLocale::ZhCn);
+        assert_eq!(zh.edit_menu, "编辑");
+        assert_eq!(zh.settings, "设置…");
+        assert_eq!(zh.quit_kova, "退出 Kova…");
+
+        let en = menu_strings_for(AppLocale::En);
+        assert_eq!(en.edit_menu, "Edit");
+        assert_eq!(en.settings, "Settings…");
+        assert_eq!(en.quit_kova, "Quit Kova…");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(read_persisted_locale(dir.path()), AppLocale::ZhCn);
+        write_persisted_locale(dir.path(), AppLocale::En).expect("write en");
+        assert_eq!(read_persisted_locale(dir.path()), AppLocale::En);
+        write_persisted_locale(dir.path(), AppLocale::ZhCn).expect("write zh");
+        assert_eq!(read_persisted_locale(dir.path()), AppLocale::ZhCn);
     }
 }

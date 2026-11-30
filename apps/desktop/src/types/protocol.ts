@@ -865,3 +865,10 @@ export interface McpClientConfigResult {
   cliCommand: string;
   configJson: string;
 }
+
+export interface DetectedIdeInfo {
+  id: string;
+  label: string;
+  command: string;
+  installed: boolean;
+}

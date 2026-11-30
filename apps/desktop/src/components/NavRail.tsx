@@ -1,13 +1,16 @@
 import React from "react";
 import {
   Activity,
-  Blocks,
+  ChevronLeft,
+  ChevronRight,
   Database,
   GitBranch,
   PanelBottom,
+  Settings,
   ShieldCheck,
   TerminalSquare,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { useKovaStore, type WorkspaceTab } from "../state/store";
 
 export const NavRail: React.FC = () => {
@@ -22,8 +25,12 @@ export const NavRail: React.FC = () => {
     bottomDrawerOpen,
     setBottomDrawerOpen,
     setModulesModalOpen,
+    preferences,
+    updatePreferences,
   } = useKovaStore();
+  const { t } = useI18n();
 
+  const collapsed = preferences.navCollapsed;
   const openDiagCount = diagnostics.filter((d) => !d.resolved).length;
   const runningSvcCount = services.filter((s) => s.state === "running").length;
   const runningPtyCount = ptys.filter((p) => p.running).length;
@@ -34,21 +41,21 @@ export const NavRail: React.FC = () => {
     label: string;
     shortcut: string;
     icon: React.ReactNode;
-    badge?: { text: string; tone?: string };
+    badge?: { text: string; tone?: string; errDot?: boolean };
   }> = [
     {
       id: "cockpit",
-      label: "Cockpit",
+      label: t("nav.cockpit"),
       shortcut: "⌘1",
       icon: <ShieldCheck size={15} />,
       badge:
         openDiagCount > 0
-          ? { text: String(openDiagCount), tone: "badge-err" }
+          ? { text: String(openDiagCount), tone: "badge-err", errDot: true }
           : undefined,
     },
     {
       id: "runtime",
-      label: "Runtime",
+      label: t("nav.runtime"),
       shortcut: "⌘2",
       icon: <Activity size={15} />,
       badge:
@@ -58,28 +65,31 @@ export const NavRail: React.FC = () => {
     },
     {
       id: "database",
-      label: "Database",
+      label: t("nav.database"),
       shortcut: "⌘3",
       icon: <Database size={15} />,
       badge: connections.length > 0 ? { text: String(connections.length) } : undefined,
     },
     {
       id: "terminal",
-      label: "Terminals",
+      label: t("nav.terminal"),
       shortcut: "⌘4",
       icon: <TerminalSquare size={15} />,
       badge: runningPtyCount > 0 ? { text: String(runningPtyCount), tone: "badge-info" } : undefined,
     },
     {
       id: "git",
-      label: "Git & Inspect",
+      label: t("nav.git"),
       shortcut: "⌘5",
       icon: <GitBranch size={15} />,
     },
   ];
 
   return (
-    <aside className="nav-rail" aria-label="Workspaces">
+    <aside
+      className={`nav-rail${collapsed ? " collapsed" : ""}`}
+      aria-label={t("nav.ariaLabel")}
+    >
       <nav className="nav-group">
         {items.map((item) => (
           <button
@@ -91,12 +101,24 @@ export const NavRail: React.FC = () => {
           >
             <span className="nav-item-label">
               {item.icon}
-              <span>{item.label}</span>
+              <span className="nav-item-text">{item.label}</span>
             </span>
             {item.badge ? (
-              <span className={`badge ${item.badge.tone ?? ""}`}>{item.badge.text}</span>
+              <>
+                <span className={`badge nav-item-meta ${item.badge.tone ?? ""}`}>
+                  {item.badge.text}
+                </span>
+                {collapsed && (
+                  <span className={`nav-item-dot${item.badge.errDot ? " err" : ""}`} />
+                )}
+              </>
             ) : (
-              <span style={{ fontSize: 10, color: "var(--text-muted)" }}>{item.shortcut}</span>
+              <span
+                className="nav-item-meta"
+                style={{ fontSize: 10, color: "var(--text-muted)" }}
+              >
+                {item.shortcut}
+              </span>
             )}
           </button>
         ))}
@@ -107,13 +129,13 @@ export const NavRail: React.FC = () => {
           type="button"
           className="nav-item"
           onClick={() => setModulesModalOpen(true)}
-          title="Manage L1/L2/L3 modules, Vault keys & IDE/font preferences"
+          title={t("nav.settingsTitle")}
         >
           <span className="nav-item-label">
-            <Blocks size={15} />
-            <span>Modules & Prefs</span>
+            <Settings size={15} />
+            <span className="nav-item-text">{t("nav.settings")}</span>
           </span>
-          <span className="badge">
+          <span className="badge nav-item-meta">
             {enabledModules}/{modules.length}
           </span>
         </button>
@@ -122,13 +144,32 @@ export const NavRail: React.FC = () => {
           type="button"
           className={`nav-item${bottomDrawerOpen ? " active" : ""}`}
           onClick={() => setBottomDrawerOpen(!bottomDrawerOpen)}
-          title="Toggle Logs / Audit / Activity Drawer (⌘J)"
+          title={t("nav.drawerTitle")}
         >
           <span className="nav-item-label">
             <PanelBottom size={15} />
-            <span>Console Drawer</span>
+            <span className="nav-item-text">{t("nav.drawer")}</span>
           </span>
-          <span style={{ fontSize: 10, color: "var(--text-muted)" }}>⌘J</span>
+          <span
+            className="nav-item-meta"
+            style={{ fontSize: 10, color: "var(--text-muted)" }}
+          >
+            ⌘J
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="nav-item"
+          onClick={() => updatePreferences({ navCollapsed: !collapsed })}
+          title={collapsed ? t("nav.expandTitle") : t("nav.collapseTitle")}
+        >
+          <span className="nav-item-label">
+            {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+            <span className="nav-item-text">
+              {collapsed ? t("nav.expandTitle") : t("nav.collapseTitle")}
+            </span>
+          </span>
         </button>
       </div>
     </aside>

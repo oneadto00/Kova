@@ -19,6 +19,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { kovaApi, nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
+import { getXtermTheme } from "../state/preferences";
 import { useKovaStore } from "../state/store";
 import type { PtyCommandBlock, PtyGridSnapshot, PtySessionInfo } from "../types/protocol";
 
@@ -49,39 +51,6 @@ function buildTerminalFontFamily(userPref: string): string {
   return stack.join(", ");
 }
 
-function buildXtermTheme(theme: "dark" | "light") {
-  if (theme === "light") {
-    return {
-      background: "#f8fafc",
-      foreground: "#0f172a",
-      cursor: "#0d9488",
-      selectionBackground: "rgba(13, 148, 136, 0.25)",
-      black: "#0f172a",
-      red: "#dc2626",
-      green: "#059669",
-      yellow: "#d97706",
-      blue: "#2563eb",
-      magenta: "#7c3aed",
-      cyan: "#0891b2",
-      white: "#f1f5f9",
-    };
-  }
-  return {
-    background: "#0a0e14",
-    foreground: "#e6edf3",
-    cursor: "#2dd4bf",
-    selectionBackground: "rgba(45, 212, 191, 0.24)",
-    black: "#131922",
-    red: "#f87171",
-    green: "#34d399",
-    yellow: "#fbbf24",
-    blue: "#60a5fa",
-    magenta: "#c084fc",
-    cyan: "#2dd4bf",
-    white: "#e6edf3",
-  };
-}
-
 /**
  * Restores authoritative `kovad` VT grid snapshot (scrollback + visible grid + cursor)
  * before streaming incremental `seq`-ordered PTY bytes so OMZ / Powerlevel10k prompts
@@ -92,7 +61,6 @@ function replayGridSnapshot(term: Terminal, snap: PtyGridSnapshot): void {
   const scrollback = snap.scrollbackLines ?? [];
   const visible = snap.lines ?? [];
 
-  // Trim trailing empty visible rows below cursor so fresh prompts stay crisp
   let lastNonEmpty = Math.max(snap.cursorY, 0);
   for (let i = visible.length - 1; i >= 0; i -= 1) {
     if (visible[i].length > 0) {
@@ -134,33 +102,54 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
 }) => {
   const {
     theme,
-    terminalFont,
-    preferredIde,
+    preferences,
     activeWorkspace,
     subscribePtyOutput,
     previewFileAtLocation,
   } = useKovaStore();
+  const { t } = useI18n();
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
+  const linkActionRef = useRef(preferences.terminalLinkAction);
+  linkActionRef.current = preferences.terminalLinkAction;
+  const preferredIdeRef = useRef(preferences.preferredIde);
+  preferredIdeRef.current = preferences.preferredIde;
+  const copyOnSelectRef = useRef(preferences.terminalCopyOnSelect);
+  copyOnSelectRef.current = preferences.terminalCopyOnSelect;
   const [rendererKind, setRendererKind] = useState<"webgl" | "canvas-dom">("canvas-dom");
 
-  // Trigger search on demand
   useEffect(() => {
     if (!searchQuery || !searchRef.current) return;
     searchRef.current.findNext(searchQuery);
   }, [searchQuery, searchNonce]);
 
-  // Update theme or font dynamically without tearing down the PTY
+  // Apply live terminal personalization updates without tearing down PTY sessions
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    term.options.theme = buildXtermTheme(theme);
-    term.options.fontFamily = buildTerminalFontFamily(terminalFont);
+    term.options.theme = getXtermTheme(preferences.terminalTheme, theme);
+    term.options.fontFamily = buildTerminalFontFamily(preferences.terminalFont);
+    term.options.fontSize = preferences.terminalFontSize;
+    term.options.lineHeight = preferences.terminalLineHeight;
+    term.options.cursorStyle = preferences.terminalCursorStyle;
+    term.options.cursorBlink = preferences.terminalCursorBlink;
+    term.options.macOptionIsMeta = preferences.terminalMacOptionIsMeta;
     fitRef.current?.fit();
-  }, [theme, terminalFont]);
+    void kovaApi.ptyResize(session.sessionId, term.cols, term.rows).catch(() => {});
+  }, [
+    theme,
+    preferences.terminalTheme,
+    preferences.terminalFont,
+    preferences.terminalFontSize,
+    preferences.terminalLineHeight,
+    preferences.terminalCursorStyle,
+    preferences.terminalCursorBlink,
+    preferences.terminalMacOptionIsMeta,
+    session.sessionId,
+  ]);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -168,12 +157,14 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
 
     const term = new Terminal({
       allowProposedApi: true,
-      cursorBlink: true,
-      fontSize: 13,
-      lineHeight: 1.2,
+      cursorBlink: preferences.terminalCursorBlink,
+      cursorStyle: preferences.terminalCursorStyle,
+      macOptionIsMeta: preferences.terminalMacOptionIsMeta,
+      fontSize: preferences.terminalFontSize,
+      lineHeight: preferences.terminalLineHeight,
       scrollback: 10_000,
-      fontFamily: buildTerminalFontFamily(terminalFont),
-      theme: buildXtermTheme(theme),
+      fontFamily: buildTerminalFontFamily(preferences.terminalFont),
+      theme: getXtermTheme(preferences.terminalTheme, theme),
       allowTransparency: false,
     });
 
@@ -190,22 +181,33 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
     term.open(container);
     term.unicode.activeVersion = "11";
 
-    // Enable WebGL renderer with customGlyphs for crisp Powerline / p10k arrows; gracefully degrade on GPU context loss
     let webglAddon: WebglAddon | null = null;
-    try {
-      webglAddon = new WebglAddon();
-      webglAddon.onContextLoss(() => {
-        webglAddon?.dispose();
-        webglAddon = null;
+    if (preferences.terminalRenderer !== "dom") {
+      try {
+        webglAddon = new WebglAddon();
+        webglAddon.onContextLoss(() => {
+          webglAddon?.dispose();
+          webglAddon = null;
+          setRendererKind("canvas-dom");
+        });
+        term.loadAddon(webglAddon);
+        setRendererKind("webgl");
+      } catch {
         setRendererKind("canvas-dom");
-      });
-      term.loadAddon(webglAddon);
-      setRendererKind("webgl");
-    } catch {
+      }
+    } else {
       setRendererKind("canvas-dom");
     }
 
-    // Custom engineering file:line(:col) LinkProvider -> Click opens Read-Only Preview, Alt/Opt+Click opens External IDE
+    const selectionDisp = term.onSelectionChange(() => {
+      if (!copyOnSelectRef.current) return;
+      const sel = term.getSelection();
+      if (sel) {
+        void navigator.clipboard?.writeText(sel).catch(() => {});
+      }
+    });
+
+    // Custom engineering file:line(:col) LinkProvider honoring user click preference
     const linkDisp = term.registerLinkProvider({
       provideLinks(lineNumber, callback) {
         const line = term.buffer.active.getLine(lineNumber - 1);
@@ -239,8 +241,15 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
             },
             text: m[0],
             activate(ev) {
-              if (ev.altKey) {
-                void nativeBridge.openInIde(resolvedPath, ln, col, preferredIde || undefined);
+              const preferIde = linkActionRef.current === "ide";
+              const openIde = preferIde ? !ev.altKey : ev.altKey;
+              if (openIde) {
+                void nativeBridge.openInIde(
+                  resolvedPath,
+                  ln,
+                  col,
+                  preferredIdeRef.current || undefined,
+                );
               } else {
                 void previewFileAtLocation(resolvedPath, ln);
               }
@@ -255,7 +264,6 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
     fitRef.current = fitAddon;
     searchRef.current = searchAddon;
 
-    // 1. Subscribe live PTY output BEFORE fetching snapshot, buffering until snapshot seq is known
     let snapshotSeq: number | null = null;
     const queued: Array<{ seq: number; dataBase64: string }> = [];
 
@@ -273,7 +281,6 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
       }
     });
 
-    // 2. Fetch authoritative VT snapshot from `kovad` & drain post-snapshot buffered events
     let disposed = false;
     void kovaApi
       .ptySnapshot(session.sessionId)
@@ -291,7 +298,6 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
           }
         }
         queued.length = 0;
-        // Fit & notify daemon of current viewport geometry
         fitAddon.fit();
         void kovaApi.ptyResize(session.sessionId, term.cols, term.rows).catch(() => {});
       })
@@ -299,12 +305,10 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
         snapshotSeq = 0;
       });
 
-    // 3. Forward user keystrokes to daemon PTY
     const dataDisp = term.onData((data) => {
       void kovaApi.ptyWrite(session.sessionId, data).catch(() => {});
     });
 
-    // 4. 30ms debounced ResizeObserver -> pty.resize
     let resizeTimer: number | null = null;
     const observer = new ResizeObserver(() => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
@@ -326,6 +330,7 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
       observer.disconnect();
       unsubOutput();
       dataDisp.dispose();
+      selectionDisp.dispose();
       linkDisp.dispose();
       webglAddon?.dispose();
       term.dispose();
@@ -333,8 +338,9 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
       fitRef.current = null;
       searchRef.current = null;
     };
+    // Recreate xterm view only when session or renderer mode switches
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.sessionId]);
+  }, [session.sessionId, preferences.terminalRenderer]);
 
   useEffect(() => {
     if (isFocused) {
@@ -372,11 +378,14 @@ const TerminalPane: React.FC<TerminalPaneProps> = ({
           <span className={`status-dot ${session.running ? "ok" : "muted"}`} />
           <strong className="mono">{session.title}</strong>
           <span className="badge mono">{session.shell.split(/[\\/]/).pop()}</span>
-          {session.rawPty && <span className="badge badge-warn">Raw PTY</span>}
+          {session.rawPty && <span className="badge badge-warn">{t("term.rawPtyBadge")}</span>}
           {session.pid && <span className="badge mono">PID {session.pid}</span>}
         </div>
         <span style={{ color: "var(--text-muted)" }}>
-          {rendererKind === "webgl" ? "WebGL · Unicode11" : "DOM · Unicode11"} · Click file:line to preview (⌥+Click IDE)
+          {rendererKind === "webgl" ? "WebGL · Unicode11" : "DOM · Unicode11"} ·{" "}
+          {preferences.terminalLinkAction === "ide"
+            ? t("term.linkHintIde")
+            : t("term.linkHintPreview")}
         </span>
       </div>
       <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: "4px 6px" }} />
@@ -391,22 +400,37 @@ export const TerminalWorkspace: React.FC = () => {
     activeWorktree,
     ptys,
     ptyBlocksBySession,
+    preferences,
     syncSnapshot,
     setActiveTab,
     pushToast,
   } = useKovaStore();
+  const { t } = useI18n();
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [splitSessionId, setSplitSessionId] = useState<string | null>(null);
   const [focusedPane, setFocusedPane] = useState<"primary" | "split">("primary");
-  const [rawPtyMode, setRawPtyMode] = useState(false);
-  const [customShell, setCustomShell] = useState("");
-  const [showBlocks, setShowBlocks] = useState(true);
+  const [rawPtyMode, setRawPtyMode] = useState(preferences.terminalDefaultRawPty);
+  const [customShell, setCustomShell] = useState(preferences.terminalDefaultShell);
+  const [showBlocks, setShowBlocks] = useState(preferences.terminalShowBlocksDefault);
   const [blocks, setBlocks] = useState<PtyCommandBlock[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchNonce, setSearchNonce] = useState(0);
   const [creating, setCreating] = useState(false);
+
+  // Sync defaults when user updates terminal preferences
+  useEffect(() => {
+    setRawPtyMode(preferences.terminalDefaultRawPty);
+  }, [preferences.terminalDefaultRawPty]);
+
+  useEffect(() => {
+    setCustomShell(preferences.terminalDefaultShell);
+  }, [preferences.terminalDefaultShell]);
+
+  useEffect(() => {
+    setShowBlocks(preferences.terminalShowBlocksDefault);
+  }, [preferences.terminalShowBlocksDefault]);
 
   const primarySession = useMemo(
     () => ptys.find((p) => p.sessionId === activeSessionId) ?? ptys[0] ?? null,
@@ -426,7 +450,6 @@ export const TerminalWorkspace: React.FC = () => {
   const focusedSessionId =
     focusedPane === "split" && splitSession ? splitSession.sessionId : primarySession?.sessionId ?? null;
 
-  // Load OSC 133 command blocks for focused session
   useEffect(() => {
     if (!focusedSessionId) {
       setBlocks([]);
@@ -465,12 +488,26 @@ export const TerminalWorkspace: React.FC = () => {
           setFocusedPane("primary");
         }
       } catch (err) {
-        pushToast("err", "Failed spawning PTY", err instanceof Error ? err.message : String(err));
+        pushToast(
+          "err",
+          t("term.toastSpawnFail"),
+          err instanceof Error ? err.message : String(err),
+        );
       } finally {
         setCreating(false);
       }
     },
-    [activeScope, activeWorkspace, activeWorktree, customShell, primarySession, pushToast, rawPtyMode, syncSnapshot],
+    [
+      activeScope,
+      activeWorkspace,
+      activeWorktree,
+      customShell,
+      primarySession,
+      pushToast,
+      rawPtyMode,
+      syncSnapshot,
+      t,
+    ],
   );
 
   const closeTerminal = async (sessionId: string) => {
@@ -483,7 +520,11 @@ export const TerminalWorkspace: React.FC = () => {
       }
       await syncSnapshot();
     } catch (err) {
-      pushToast("err", "Failed closing PTY", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("term.toastCloseFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     }
   };
 
@@ -499,16 +540,19 @@ export const TerminalWorkspace: React.FC = () => {
         },
       });
       await syncSnapshot();
-      pushToast("ok", "Diagnosed failed command", "View R1/R2/R3 fixes in Cockpit.");
+      pushToast("ok", t("term.toastDiagnosed"), t("term.toastDiagnosedDetail"));
       setActiveTab("cockpit");
     } catch (err) {
-      pushToast("err", "Diagnose failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("term.toastDiagnoseFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     }
   };
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-      {/* Terminal Tab & Controls Header */}
       <div
         style={{
           display: "flex",
@@ -541,7 +585,7 @@ export const TerminalWorkspace: React.FC = () => {
                   type="button"
                   className="btn btn-ghost btn-xs"
                   style={{ padding: 0, width: 14, height: 14 }}
-                  title="Close PTY session"
+                  title={t("term.closePtyTitle")}
                   onClick={(e) => {
                     e.stopPropagation();
                     void closeTerminal(p.sessionId);
@@ -559,19 +603,19 @@ export const TerminalWorkspace: React.FC = () => {
             onClick={() => void createTerminal(false)}
           >
             <Plus size={12} />
-            New Terminal
+            {t("term.newTerminal")}
           </button>
         </div>
 
         <div className="ir-toolbar-group">
           <select
             className="select select-sm"
-            style={{ width: 120, padding: "2px 6px" }}
+            style={{ width: 128, padding: "2px 6px" }}
             value={customShell}
             onChange={(e) => setCustomShell(e.target.value)}
-            title="Shell for next new terminal"
+            title={t("term.shellSelectTitle")}
           >
-            <option value="">Default Shell</option>
+            <option value="">{t("term.defaultShell")}</option>
             <option value="/bin/zsh">zsh (OMZ/p10k)</option>
             <option value="/bin/bash">bash</option>
             <option value="/bin/sh">sh</option>
@@ -585,14 +629,14 @@ export const TerminalWorkspace: React.FC = () => {
               fontSize: 11.5,
               color: rawPtyMode ? "var(--warn)" : "var(--text-secondary)",
             }}
-            title="Bypass temporary ZDOTDIR shell integration completely"
+            title={t("term.rawPtyTitle")}
           >
             <input
               type="checkbox"
               checked={rawPtyMode}
               onChange={(e) => setRawPtyMode(e.target.checked)}
             />
-            Pure Raw PTY
+            {t("term.rawPty")}
           </label>
 
           <button
@@ -612,17 +656,17 @@ export const TerminalWorkspace: React.FC = () => {
                 }
               }
             }}
-            title="Toggle side-by-side split terminal"
+            title={t("term.splitTitle")}
           >
             <Columns2 size={12} />
-            Split
+            {t("term.split")}
           </button>
 
           <button
             type="button"
             className={`btn btn-xs${searchOpen ? " btn-primary" : ""}`}
             onClick={() => setSearchOpen((o) => !o)}
-            title="Search terminal output"
+            title={t("term.searchTitle")}
           >
             <Search size={12} />
           </button>
@@ -631,10 +675,10 @@ export const TerminalWorkspace: React.FC = () => {
             type="button"
             className={`btn btn-xs${showBlocks ? " btn-primary" : ""}`}
             onClick={() => setShowBlocks((o) => !o)}
-            title="Toggle OSC 133 Command Blocks Gutter"
+            title={t("term.blocksTitle")}
           >
             <ListChecks size={12} />
-            Blocks ({blocks.length})
+            {t("term.blocks", { count: blocks.length })}
           </button>
         </div>
       </div>
@@ -654,7 +698,7 @@ export const TerminalWorkspace: React.FC = () => {
             type="text"
             className="input input-sm"
             style={{ maxWidth: 260 }}
-            placeholder="Find in active terminal…"
+            placeholder={t("term.findPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && setSearchNonce((n) => n + 1)}
@@ -665,7 +709,7 @@ export const TerminalWorkspace: React.FC = () => {
             className="btn btn-xs"
             onClick={() => setSearchNonce((n) => n + 1)}
           >
-            Find Next
+            {t("term.findNext")}
           </button>
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => setSearchOpen(false)}>
             <X size={12} />
@@ -673,18 +717,13 @@ export const TerminalWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Main Split Terminal Stage + OSC 133 Command Gutter */}
       <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden", padding: 8, gap: 8 }}>
         {!primarySession ? (
           <div className="panel" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
             <div className="empty-state">
               <TerminalSquare size={32} style={{ color: "var(--accent)" }} />
-              <strong>Persistent Daemon-Owned OMZ / Powerlevel10k Terminals</strong>
-              <span style={{ fontSize: 12, maxWidth: 420 }}>
-                Zero <code className="mono">~/.zshrc</code> mutation, bundled{" "}
-                <code className="mono">SymbolsNerdFontMono</code> fallback, WebGL customGlyphs,
-                Unicode 11 width alignment, and authoritative VT grid recovery across window closes.
-              </span>
+              <strong>{t("term.emptyTitle")}</strong>
+              <span style={{ fontSize: 12, maxWidth: 440 }}>{t("term.emptyDesc")}</span>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -692,7 +731,7 @@ export const TerminalWorkspace: React.FC = () => {
                 onClick={() => void createTerminal(false)}
               >
                 <Plus size={14} />
-                Open Persistent Login Shell
+                {t("term.openLoginShell")}
               </button>
             </div>
           </div>
@@ -717,7 +756,6 @@ export const TerminalWorkspace: React.FC = () => {
           </div>
         )}
 
-        {/* OSC 133 Command Blocks Gutter */}
         {showBlocks && primarySession && (
           <aside
             className="panel"
@@ -731,14 +769,14 @@ export const TerminalWorkspace: React.FC = () => {
           >
             <div className="panel-header" style={{ padding: "7px 10px" }}>
               <span className="panel-title" style={{ fontSize: 12 }}>
-                OSC 133 Command Blocks
+                {t("term.blocksHeader")}
               </span>
               <span className="badge">{blocks.length}</span>
             </div>
             <div style={{ flex: 1, overflow: "auto", padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
               {blocks.length === 0 ? (
                 <div style={{ fontSize: 11.5, color: "var(--text-muted)", padding: 6 }}>
-                  Run commands in the terminal to capture clean ANSI-stripped exit codes & outputs.
+                  {t("term.blocksEmpty")}
                 </div>
               ) : (
                 blocks.map((b) => {
@@ -806,11 +844,11 @@ export const TerminalWorkspace: React.FC = () => {
                             void navigator.clipboard
                               ?.writeText(`$ ${b.command}\n${b.cleanOutput}`)
                               .catch(() => {});
-                            pushToast("ok", "Copied clean command output");
+                            pushToast("ok", t("term.toastCopiedClean"));
                           }}
                         >
                           <Copy size={10} />
-                          Copy Clean
+                          {t("term.copyClean")}
                         </button>
                         {failed && (
                           <button
@@ -819,7 +857,7 @@ export const TerminalWorkspace: React.FC = () => {
                             onClick={() => void diagnoseFailedBlock(b)}
                           >
                             <Sparkles size={10} />
-                            Diagnose
+                            {t("term.diagnose")}
                           </button>
                         )}
                       </div>

@@ -14,6 +14,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { kovaApi, KovaRpcError, nativeBridge } from "../api/daemon";
+import { useI18n } from "../i18n";
 import { useKovaStore } from "../state/store";
 import type { DiagnosticItem, DoctorRunResp, RemediationPlan } from "../types/protocol";
 
@@ -33,6 +34,7 @@ export const CockpitWorkspace: React.FC = () => {
     waitForApprovalDecision,
     pushToast,
   } = useKovaStore();
+  const { t } = useI18n();
 
   const [doctor, setDoctor] = useState<DoctorRunResp | null>(null);
   const [runningDoctor, setRunningDoctor] = useState(false);
@@ -63,9 +65,20 @@ export const CockpitWorkspace: React.FC = () => {
         "typst",
       ]);
       setDoctor(res);
-      pushToast("ok", "Doctor check complete", `${res.toolchains.filter((t) => t.available).length}/${res.toolchains.length} host toolchains ready.`);
+      pushToast(
+        "ok",
+        t("cockpit.toastDoctorOk"),
+        t("cockpit.toastDoctorDetail", {
+          ready: res.toolchains.filter((tc) => tc.available).length,
+          total: res.toolchains.length,
+        }),
+      );
     } catch (err) {
-      pushToast("err", "Doctor failed", err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("cockpit.toastDoctorFail"),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setRunningDoctor(false);
     }
@@ -90,7 +103,11 @@ export const CockpitWorkspace: React.FC = () => {
         if (err instanceof KovaRpcError && err.isApprovalRequired && err.approvalId) {
           const decision = await waitForApprovalDecision(err.approvalId);
           if (decision !== "approved") {
-            pushToast("warn", `${label} cancelled`, "Approval denied.");
+            pushToast(
+              "warn",
+              t("cockpit.toastTaskCancelled", { label }),
+              t("cockpit.toastApprovalDenied"),
+            );
             return;
           }
           await kovaApi.moduleRunTask({
@@ -105,9 +122,13 @@ export const CockpitWorkspace: React.FC = () => {
         }
       }
       await syncSnapshot();
-      pushToast("ok", `${label} completed`);
+      pushToast("ok", t("cockpit.toastTaskDone", { label }));
     } catch (err) {
-      pushToast("err", `${label} failed`, err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("cockpit.toastTaskFail", { label }),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusyAction(null);
     }
@@ -122,9 +143,17 @@ export const CockpitWorkspace: React.FC = () => {
           plan.action.col,
           preferredIde || undefined,
         );
-        pushToast("ok", "Opened in external IDE", `${plan.action.filePath}${plan.action.line ? `:${plan.action.line}` : ""}`);
+        pushToast(
+          "ok",
+          t("cockpit.toastIdeOpened"),
+          `${plan.action.filePath}${plan.action.line ? `:${plan.action.line}` : ""}`,
+        );
       } catch (err) {
-        pushToast("err", "IDE launch failed", err instanceof Error ? err.message : String(err));
+        pushToast(
+          "err",
+          t("cockpit.toastIdeFailed"),
+          err instanceof Error ? err.message : String(err),
+        );
       }
       return;
     }
@@ -138,7 +167,7 @@ export const CockpitWorkspace: React.FC = () => {
         if (err instanceof KovaRpcError && err.isApprovalRequired && err.approvalId) {
           const decision = await waitForApprovalDecision(err.approvalId);
           if (decision !== "approved") {
-            pushToast("warn", "Remediation cancelled", "Approval denied by user.");
+            pushToast("warn", t("cockpit.toastRemCancelled"), t("cockpit.toastRemDenied"));
             return;
           }
           outcome = await kovaApi.remediationApply(plan.id, err.approvalId);
@@ -151,12 +180,19 @@ export const CockpitWorkspace: React.FC = () => {
       pushToast(
         outcome.verified ? "ok" : "warn",
         outcome.resolved
-          ? `Fixed & verified: ${plan.title}`
-          : `Applied: ${plan.title}`,
-        outcome.output || (outcome.verified ? "Auto-verification passed." : `Diagnostic ${diag.id} still open.`),
+          ? t("cockpit.toastRemFixed", { title: plan.title })
+          : t("cockpit.toastRemApplied", { title: plan.title }),
+        outcome.output ||
+          (outcome.verified
+            ? t("cockpit.toastRemVerified")
+            : t("cockpit.toastRemStillOpen", { id: diag.id })),
       );
     } catch (err) {
-      pushToast("err", `Remediation failed (${plan.tier.toUpperCase()})`, err instanceof Error ? err.message : String(err));
+      pushToast(
+        "err",
+        t("cockpit.toastRemFailed", { tier: plan.tier.toUpperCase() }),
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setBusyAction(null);
     }
@@ -180,15 +216,20 @@ export const CockpitWorkspace: React.FC = () => {
       })),
     };
     void navigator.clipboard?.writeText(JSON.stringify(payload, null, 2)).catch(() => {});
-    pushToast("ok", "Copied structured R3 diagnostic context for AI MCP");
+    pushToast("ok", t("cockpit.toastCopiedHandoff"));
   };
 
   const handleDiagnosePastedLog = async () => {
     if (!logPasteText.trim()) return;
-    await runModuleTaskWithApproval("Diagnose Log", "kova-fullstack", "diagnose_output", {
-      text: logPasteText,
-      source: "cockpit-manual",
-    });
+    await runModuleTaskWithApproval(
+      t("cockpit.diagnoseSnippet"),
+      "kova-fullstack",
+      "diagnose_output",
+      {
+        text: logPasteText,
+        source: "cockpit-manual",
+      },
+    );
     setLogPasteText("");
     setLogPasteOpen(false);
   };
@@ -197,44 +238,75 @@ export const CockpitWorkspace: React.FC = () => {
     <div className="section-scroll" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       {/* Top KPI Cards */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10 }}>
-        <div className="panel" style={{ padding: "11px 13px", cursor: "pointer" }} onClick={() => setActiveTab("runtime")}>
+        <div
+          className="panel"
+          style={{ padding: "11px 13px", cursor: "pointer" }}
+          onClick={() => setActiveTab("runtime")}
+        >
           <div style={{ fontSize: 11.5, color: "var(--text-muted)", display: "flex", justifyContent: "space-between" }}>
-            <span>Managed Services</span>
+            <span>{t("cockpit.kpiServices")}</span>
             <Activity size={13} style={{ color: "var(--accent)" }} />
           </div>
           <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>
-            {runningServices} <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>/ {services.length} running</span>
+            {runningServices}{" "}
+            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+              {t("cockpit.kpiRunning", { total: services.length })}
+            </span>
           </div>
         </div>
 
-        <div className="panel" style={{ padding: "11px 13px", cursor: "pointer" }} onClick={() => setActiveTab("database")}>
+        <div
+          className="panel"
+          style={{ padding: "11px 13px", cursor: "pointer" }}
+          onClick={() => setActiveTab("database")}
+        >
           <div style={{ fontSize: 11.5, color: "var(--text-muted)", display: "flex", justifyContent: "space-between" }}>
-            <span>Database Connections</span>
+            <span>{t("cockpit.kpiConnections")}</span>
             <Database size={13} style={{ color: "var(--info)" }} />
           </div>
           <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>
-            {connections.length} <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>({healthyConns} verified)</span>
+            {connections.length}{" "}
+            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+              {t("cockpit.kpiVerified", { count: healthyConns })}
+            </span>
           </div>
         </div>
 
         <div className="panel" style={{ padding: "11px 13px" }}>
           <div style={{ fontSize: 11.5, color: "var(--text-muted)", display: "flex", justifyContent: "space-between" }}>
-            <span>Open Diagnostics</span>
+            <span>{t("cockpit.kpiDiagnostics")}</span>
             {unresolvedCount > 0 ? (
               <ShieldAlert size={13} style={{ color: "var(--err)" }} />
             ) : (
               <ShieldCheck size={13} style={{ color: "var(--ok)" }} />
             )}
           </div>
-          <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4, color: unresolvedCount > 0 ? "var(--err)" : "var(--ok)" }}>
-            {unresolvedCount} <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>deduplicated</span>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 700,
+              marginTop: 4,
+              color: unresolvedCount > 0 ? "var(--err)" : "var(--ok)",
+            }}
+          >
+            {unresolvedCount}{" "}
+            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+              {t("cockpit.kpiDeduplicated")}
+            </span>
           </div>
         </div>
 
-        <div className="panel" style={{ padding: "11px 13px", cursor: "pointer" }} onClick={() => setActiveTab("runtime")}>
+        <div
+          className="panel"
+          style={{ padding: "11px 13px", cursor: "pointer" }}
+          onClick={() => setActiveTab("runtime")}
+        >
           <div style={{ fontSize: 11.5, color: "var(--text-muted)", display: "flex", justifyContent: "space-between" }}>
-            <span>Latest Check / Test</span>
-            <CheckCircle2 size={13} style={{ color: latestCheck && latestCheck.failed > 0 ? "var(--err)" : "var(--ok)" }} />
+            <span>{t("cockpit.kpiLatestCheck")}</span>
+            <CheckCircle2
+              size={13}
+              style={{ color: latestCheck && latestCheck.failed > 0 ? "var(--err)" : "var(--ok)" }}
+            />
           </div>
           <div style={{ fontSize: 16, fontWeight: 700, marginTop: 6 }}>
             {latestCheck ? (
@@ -248,7 +320,9 @@ export const CockpitWorkspace: React.FC = () => {
                 </span>
               </span>
             ) : (
-              <span style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 500 }}>No runs yet</span>
+              <span style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 500 }}>
+                {t("cockpit.noRunsYet")}
+              </span>
             )}
           </div>
         </div>
@@ -260,8 +334,8 @@ export const CockpitWorkspace: React.FC = () => {
           <div className="panel-title">
             <Stethoscope size={14} style={{ color: "var(--accent)" }} />
             <span>
-              Environment Doctor & Quick Automation{" "}
-              {activeWorkspace ? `· ${activeWorkspace.name}` : "· Global Mode"}
+              {t("cockpit.doctorHeader")}{" "}
+              {activeWorkspace ? `· ${activeWorkspace.name}` : `· ${t("cockpit.globalMode")}`}
             </span>
           </div>
           <div className="ir-toolbar-group">
@@ -272,46 +346,51 @@ export const CockpitWorkspace: React.FC = () => {
               onClick={() => void runDoctor()}
             >
               <Stethoscope size={12} />
-              {runningDoctor ? "Probing…" : "Run Doctor"}
+              {runningDoctor ? t("cockpit.probing") : t("cockpit.runDoctor")}
             </button>
             <button
               type="button"
               className="btn btn-xs"
               disabled={busyAction !== null}
-              onClick={() => void runModuleTaskWithApproval("Port Guard", "kova-fullstack", "check_ports")}
+              onClick={() =>
+                void runModuleTaskWithApproval(t("cockpit.portGuard"), "kova-fullstack", "check_ports")
+              }
             >
-              Port Guard
+              {t("cockpit.portGuard")}
             </button>
             <button
               type="button"
               className="btn btn-xs"
               disabled={busyAction !== null || !activeWorkspace}
               onClick={() =>
-                void runModuleTaskWithApproval("Sync Dependencies (R1)", "kova-fullstack", "sync_deps", {
+                void runModuleTaskWithApproval(t("cockpit.syncDeps"), "kova-fullstack", "sync_deps", {
                   ecosystem: "auto",
                 })
               }
             >
-              Sync Deps (R1)
+              {t("cockpit.syncDeps")}
             </button>
             <button
               type="button"
               className="btn btn-xs"
               disabled={busyAction !== null || !activeWorkspace}
               onClick={() =>
-                void runModuleTaskWithApproval("Lint Autofix (R2)", "kova-fullstack", "autofix_lint", {
-                  tool: "auto",
-                })
+                void runModuleTaskWithApproval(
+                  t("cockpit.lintAutofix"),
+                  "kova-fullstack",
+                  "autofix_lint",
+                  { tool: "auto" },
+                )
               }
             >
-              Lint Autofix (R2)
+              {t("cockpit.lintAutofix")}
             </button>
             <button
               type="button"
               className="btn btn-xs"
               onClick={() => setLogPasteOpen((o) => !o)}
             >
-              Diagnose Log Snippet
+              {t("cockpit.diagnoseSnippet")}
             </button>
           </div>
         </div>
@@ -321,13 +400,13 @@ export const CockpitWorkspace: React.FC = () => {
             <textarea
               className="textarea mono"
               rows={4}
-              placeholder="Paste Rust / TypeScript / Vite / Python / Go / Java / Docker error output to parse into deduplicated R1/R2/R3 diagnostics…"
+              placeholder={t("cockpit.pastePlaceholder")}
               value={logPasteText}
               onChange={(e) => setLogPasteText(e.target.value)}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 6 }}>
               <button type="button" className="btn btn-xs" onClick={() => setLogPasteOpen(false)}>
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -336,7 +415,7 @@ export const CockpitWorkspace: React.FC = () => {
                 onClick={() => void handleDiagnosePastedLog()}
               >
                 <Play size={11} />
-                Extract Diagnostics
+                {t("cockpit.extractDiagnostics")}
               </button>
             </div>
           </div>
@@ -348,8 +427,10 @@ export const CockpitWorkspace: React.FC = () => {
               <span className="badge mono">
                 {doctor.os}/{doctor.arch}
               </span>
-              <span className="badge">Vault: {doctor.vaultBackend}</span>
-              <span className="badge">Proxy: {doctor.networkPolicy.proxyMode}</span>
+              <span className="badge">{t("cockpit.vaultBadge", { backend: doctor.vaultBackend })}</span>
+              <span className="badge">
+                {t("cockpit.proxyBadge", { mode: doctor.networkPolicy.proxyMode })}
+              </span>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 7 }}>
               {doctor.toolchains.map((tc) => (
@@ -366,7 +447,7 @@ export const CockpitWorkspace: React.FC = () => {
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <strong className="mono">{tc.tool}</strong>
                     <span className={`badge ${tc.available ? "badge-ok" : "badge-warn"}`}>
-                      {tc.available ? "Ready" : "Missing"}
+                      {tc.available ? t("common.ready") : t("common.missing")}
                     </span>
                   </div>
                   <div
@@ -382,7 +463,7 @@ export const CockpitWorkspace: React.FC = () => {
                   >
                     {tc.available
                       ? tc.version || tc.path
-                      : tc.installRemediation?.previewCommand || "Install on host PATH"}
+                      : tc.installRemediation?.previewCommand || t("cockpit.installOnPath")}
                   </div>
                 </div>
               ))}
@@ -396,18 +477,26 @@ export const CockpitWorkspace: React.FC = () => {
         <div className="panel-header">
           <div className="panel-title">
             <Wrench size={14} style={{ color: "var(--accent)" }} />
-            <span>Diagnostics & R1 / R2 / R3 Remediation Center</span>
+            <span>{t("cockpit.remediationHeader")}</span>
             <span className={`badge ${unresolvedCount > 0 ? "badge-err" : "badge-ok"}`}>
-              {unresolvedCount} open
+              {t("cockpit.openCount", { count: unresolvedCount })}
             </span>
           </div>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" }}>
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 12,
+              color: "var(--text-secondary)",
+            }}
+          >
             <input
               type="checkbox"
               checked={showResolved}
               onChange={(e) => setShowResolved(e.target.checked)}
             />
-            Show resolved
+            {t("cockpit.showResolved")}
           </label>
         </div>
 
@@ -415,11 +504,8 @@ export const CockpitWorkspace: React.FC = () => {
           {openDiagnostics.length === 0 ? (
             <div className="empty-state">
               <ShieldCheck size={28} style={{ color: "var(--ok)" }} />
-              <strong>All clear — zero unresolved diagnostics.</strong>
-              <span style={{ fontSize: 12 }}>
-                Service failures, port conflicts, non-zero PTY commands, and failing tests appear
-                here automatically with one-click R1/R2/R3 fixes.
-              </span>
+              <strong>{t("cockpit.allClearTitle")}</strong>
+              <span style={{ fontSize: 12 }}>{t("cockpit.allClearDesc")}</span>
             </div>
           ) : (
             openDiagnostics.map((diag) => (
@@ -469,7 +555,7 @@ export const CockpitWorkspace: React.FC = () => {
                             .then(() => syncSnapshot())
                         }
                       >
-                        Mark Resolved
+                        {t("cockpit.markResolved")}
                       </button>
                     )}
                   </div>
@@ -488,7 +574,7 @@ export const CockpitWorkspace: React.FC = () => {
                       onClick={() => void previewFileAtLocation(diag.filePath!, diag.line)}
                     >
                       <Eye size={11} />
-                      Preview
+                      {t("common.preview")}
                     </button>
                     <button
                       type="button"
@@ -503,7 +589,7 @@ export const CockpitWorkspace: React.FC = () => {
                       }
                     >
                       <ExternalLink size={11} />
-                      R3 · Open IDE
+                      {t("cockpit.openIde")}
                     </button>
                   </div>
                 )}
@@ -528,7 +614,6 @@ export const CockpitWorkspace: React.FC = () => {
                   </pre>
                 )}
 
-                {/* R1 / R2 / R3 Remediation Action Row */}
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                   {diag.remediations.map((plan) => (
                     <button
@@ -561,10 +646,10 @@ export const CockpitWorkspace: React.FC = () => {
                     type="button"
                     className="btn btn-xs"
                     onClick={() => copyHandoffForMcp(diag)}
-                    title="Copy structured JSON diagnostic payload for AI Agent handoff"
+                    title={t("cockpit.copyForAiTitle")}
                   >
                     <ClipboardCopy size={11} />
-                    R3 · Copy for AI
+                    {t("cockpit.copyForAi")}
                   </button>
                   <button
                     type="button"
@@ -572,7 +657,7 @@ export const CockpitWorkspace: React.FC = () => {
                     onClick={() => setMcpModalOpen(true)}
                   >
                     <Bot size={11} />
-                    MCP Setup
+                    {t("cockpit.mcpSetup")}
                   </button>
                 </div>
               </div>

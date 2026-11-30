@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kova",
+  "version": "2.0.0-alpha.1",
+  "identifier": "dev.kova.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Kova",
+        "width": 1380,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 620,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; frame-src http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../../../modules/kova-db/module.toml": "modules/kova-db/module.toml",
+      "../../../modules/kova-docs/module.toml": "modules/kova-docs/module.toml",
+      "../../../modules/kova-fullstack/module.toml": "modules/kova-fullstack/module.toml",
+      "../../../modules/kova-fullstack/index.js": "modules/kova-fullstack/index.js",
+      "../../../modules/kova-git/module.toml": "modules/kova-git/module.toml",
+      "../../../modules/kova-git/index.js": "modules/kova-git/index.js"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
+  }
+}

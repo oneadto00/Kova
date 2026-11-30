@@ -1,0 +1,248 @@
+id = "kova-docs"
+name = "Kova Document Preview, Transpile & Polymorphic Diff"
+version = "0.2.0"
+description = "Pure-Rust zero-dependency office and developer document read-only previewers (Render IR), zero-worktree-pollution Git document Diff, structured transpilation (JSON/YAML/TOML/CSV/SQL/OpenAPI -> MD/HTML/DOCX), and OS-aware batch conversion."
+runtime = "l3Sidecar"
+capabilities = [
+  "fsRead",
+  "fsWriteScoped",
+  "execRegistered",
+  "mcpExpose",
+]
+
+[runtimeConfig]
+entry = "kova-docs-sidecar"
+args = []
+idleTtlSecs = 300
+timeoutMs = 30000
+maxRestarts = 5
+
+# --- Extension Point 1: Document Detectors ---
+
+[[contributions.detectors]]
+id = "office-documents"
+name = "Office & PDF Documents"
+filePatterns = ["*.docx", "*.xlsx", "*.xls", "*.pptx", "*.pdf", "*.odt", "*.ods", "**/*.docx", "**/*.xlsx", "**/*.pdf"]
+confidence = 0.95
+
+[[contributions.detectors]]
+id = "openapi-specs"
+name = "OpenAPI / Swagger Specifications"
+filePatterns = ["openapi.yaml", "openapi.yml", "openapi.json", "swagger.yaml", "swagger.json", "**/openapi.*"]
+contentRegex = "(?i)(openapi|swagger)"
+confidence = 0.96
+
+[[contributions.detectors]]
+id = "developer-docs"
+name = "Markdown / Typst / LaTeX Docs"
+filePatterns = ["README.md", "*.md", "*.typ", "*.tex", "**/README.md"]
+confidence = 0.85
+
+# --- Extension Point 6a: Read-Only Previewers (Render IR) ---
+
+[[contributions.previewers]]
+id = "markdown-preview"
+mimeTypes = ["text/markdown"]
+extensions = ["md", "markdown"]
+handler = "docs.preview"
+
+[[contributions.previewers]]
+id = "structured-tree-preview"
+mimeTypes = ["application/json", "application/yaml", "application/toml"]
+extensions = ["json", "yaml", "yml", "toml"]
+handler = "docs.preview"
+
+[[contributions.previewers]]
+id = "tabular-preview"
+mimeTypes = ["text/csv", "text/tab-separated-values", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.oasis.opendocument.spreadsheet"]
+extensions = ["csv", "tsv", "xlsx", "xls", "ods"]
+handler = "docs.preview"
+
+[[contributions.previewers]]
+id = "office-doc-preview"
+mimeTypes = [
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]
+extensions = ["docx", "odt", "pptx"]
+handler = "docs.preview"
+
+[[contributions.previewers]]
+id = "sandboxed-html-pdf-preview"
+mimeTypes = ["text/html", "application/pdf"]
+extensions = ["html", "htm", "pdf"]
+handler = "docs.preview"
+
+[[contributions.previewers]]
+id = "code-text-preview"
+mimeTypes = ["text/plain"]
+extensions = ["rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "cpp", "h", "sql", "sh", "txt", "log", "css", "xml", "ini", "conf", "env", "typ", "tex"]
+handler = "docs.preview"
+
+# --- Extension Point 6b: Zero-Worktree-Pollution Polymorphic Differs ---
+
+[[contributions.differs]]
+id = "polymorphic-docs-diff"
+mimeTypes = [
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/pdf",
+  "application/json",
+  "application/yaml",
+  "application/toml",
+  "text/csv",
+  "text/markdown",
+]
+extensions = ["docx", "odt", "xlsx", "xls", "ods", "pptx", "pdf", "json", "yaml", "yml", "toml", "csv", "tsv", "md", "markdown", "txt", "html", "htm"]
+handler = "docs.diff"
+
+# --- Extension Point 3: Tasks & Conversion Pipelines ---
+
+[[contributions.tasks]]
+id = "preview"
+name = "Read-Only Document Preview"
+description = "Previews code, Markdown, Typst, JSON/YAML/TOML/CSV/OpenAPI, DOCX/XLSX/PPTX/ODT/ODS, PDF, or HTML as standard Render IR."
+risk = "read"
+handler = "docs.preview"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["path"]
+[contributions.tasks.inputSchema.properties]
+path = { type = "string" }
+mime = { type = "string" }
+startLine = { type = "integer", default = 1 }
+maxLines = { type = "integer", default = 200 }
+sheet = { type = "string" }
+renderTypst = { type = "boolean", default = false }
+
+[[contributions.tasks]]
+id = "extract_pdf_text"
+name = "Extract PDF Text Summary"
+description = "Pure-Rust text extraction and page summary for PDF documents."
+risk = "read"
+handler = "docs.extract_pdf_text"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["path"]
+[contributions.tasks.inputSchema.properties]
+path = { type = "string" }
+
+[[contributions.tasks]]
+id = "diff"
+name = "Zero-Pollution Polymorphic Document Diff"
+description = "Compares two files, inline contents, or two Git revisions (via `git show` in memory, zero worktree mutation) across text, JSON/YAML/TOML/CSV, and DOCX/XLSX/PPTX/PDF."
+risk = "read"
+handler = "docs.diff"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["left", "right"]
+[contributions.tasks.inputSchema.properties]
+left = { type = "object" }
+right = { type = "object" }
+ext = { type = "string" }
+mime = { type = "string" }
+mode = { type = "string", enum = ["unified", "split", "structured"] }
+
+[[contributions.tasks]]
+id = "transpile"
+name = "Structured Transpile (Zero-Dependency Rust)"
+description = "Transpiles JSON/YAML/TOML/CSV/SQL DDL/OpenAPI to Markdown, standalone HTML report, OOXML Word (.docx), or interchanges JSON/YAML/TOML/CSV atomically."
+risk = "mutate"
+handler = "docs.transpile"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["inputPath", "outputPath", "targetFormat"]
+[contributions.tasks.inputSchema.properties]
+inputPath = { type = "string" }
+outputPath = { type = "string" }
+sourceFormat = { type = "string", enum = ["auto", "json", "yaml", "toml", "csv", "tsv", "sql", "openapi"] }
+targetFormat = { type = "string", enum = ["md", "markdown", "html", "docx", "json", "yaml", "toml", "csv"] }
+title = { type = "string" }
+overwrite = { type = "boolean", default = false }
+
+[[contributions.tasks]]
+id = "probe_toolchains"
+name = "Probe OS Document Toolchains"
+description = "Probes pandoc, typst, soffice, qpdf (and textutil on macOS), emitting R1 installation guidance for missing tools."
+risk = "read"
+handler = "docs.probe_toolchains"
+
+[[contributions.tasks]]
+id = "convert"
+name = "Convert Document (Built-in + OS Toolchain)"
+description = "Converts a document using pure-Rust transpiler or OS-detected pandoc/typst/soffice/textutil with atomic write, overwrite guard, and Artifact registration."
+risk = "mutate"
+handler = "docs.convert"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["inputPath", "outputPath", "targetFormat"]
+[contributions.tasks.inputSchema.properties]
+inputPath = { type = "string" }
+outputPath = { type = "string" }
+targetFormat = { type = "string" }
+overwrite = { type = "boolean", default = false }
+
+[[contributions.tasks]]
+id = "batch_convert"
+name = "Batch Document Conversion Pipeline"
+description = "Executes a batch conversion pipeline over multiple files with atomic writes, overwrite guards, and Artifact registration."
+risk = "mutate"
+handler = "docs.batch_convert"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["items"]
+[contributions.tasks.inputSchema.properties]
+items = { type = "array", items = { type = "object" } }
+
+# --- Extension Point 7b: Remediators ---
+
+[[contributions.remediators]]
+id = "install-doc-toolchain"
+title = "Install missing document conversion toolchain"
+description = "Provides OS-specific installation command for missing pandoc/typst/soffice/qpdf tools."
+tier = "r1"
+risk = "mutate"
+
+# --- Extension Point 8: Dynamic MCP Tools ---
+
+[[contributions.mcpTools]]
+name = "docs_preview_summary"
+description = "Read-only document preview, outline, table, or PDF text summary (UTF-8 budgeted)."
+risk = "read"
+handler = "mcp.docs_preview_summary"
+maxOutputBytes = 20480
+[contributions.mcpTools.inputSchema]
+type = "object"
+required = ["path"]
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+path = { type = "string" }
+sheet = { type = "string" }
+
+[[contributions.mcpTools]]
+name = "docs_diff"
+description = "Zero-worktree-pollution polymorphic document diff across files or Git revisions."
+risk = "read"
+handler = "docs.diff"
+maxOutputBytes = 20480
+[contributions.mcpTools.inputSchema]
+type = "object"
+required = ["left", "right"]
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+left = { type = "object" }
+right = { type = "object" }
+ext = { type = "string" }
+
+[[contributions.mcpTools]]
+name = "docs_toolchains"
+description = "Probe host document toolchains (pandoc, typst, soffice, qpdf, textutil) and return R1 installation guidance."
+risk = "read"
+handler = "docs.probe_toolchains"
+maxOutputBytes = 8192
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+tools = { type = "array", items = { type = "string" } }

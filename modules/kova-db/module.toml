@@ -1,0 +1,210 @@
+id = "kova-db"
+name = "Kova Database Console (MySQL / PostgreSQL / SQLite / Redis)"
+version = "0.2.0"
+description = "Lightweight DBeaver-like database management L3 Rust sidecar supporting MySQL/MariaDB, PostgreSQL, SQLite, and Redis with explicit Vault credentials, cursor-based Schema/Key browsing, transactions, EXPLAIN, and strict safety gates."
+runtime = "l3Sidecar"
+capabilities = [
+  "queryDriver",
+  "fsRead",
+  "netLocal",
+  "netExternal",
+  "secretUse",
+  "mcpExpose",
+]
+
+[runtimeConfig]
+entry = "kova-db-sidecar"
+args = []
+idleTtlSecs = 300
+timeoutMs = 30000
+maxRestarts = 5
+
+# --- Extension Point 1: Local DB Discovery Detectors (Read-Only) ---
+
+[[contributions.detectors]]
+id = "sqlite-files"
+name = "Local SQLite Database Files"
+filePatterns = ["*.sqlite", "*.sqlite3", "*.db", "**/*.sqlite", "**/*.sqlite3"]
+confidence = 0.92
+
+[[contributions.detectors]]
+id = "compose-databases"
+name = "Docker Compose Database Services"
+filePatterns = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"]
+contentRegex = "(?i)(postgres|mysql|mariadb|redis)"
+confidence = 0.95
+
+[[contributions.detectors]]
+id = "dotenv-database-templates"
+name = "Dotenv Database Config Keys"
+filePatterns = [".env", ".env.local", ".env.example"]
+contentRegex = "(?i)(DATABASE_URL|POSTGRES_|MYSQL_|REDIS_)"
+confidence = 0.85
+
+# --- Extension Point 5: Query Drivers (4 Engines) ---
+
+[[contributions.queryDrivers]]
+driverId = "sqlite"
+displayName = "SQLite"
+supportsTransactions = true
+supportsExplain = true
+[contributions.queryDrivers.authSchema]
+type = "object"
+required = ["path"]
+[contributions.queryDrivers.authSchema.properties]
+path = { type = "string", title = "Database File Path (or :memory:)" }
+readOnly = { type = "boolean", default = false }
+envTier = { type = "string", enum = ["local", "dev", "staging", "prod"], default = "local" }
+
+[[contributions.queryDrivers]]
+driverId = "postgres"
+displayName = "PostgreSQL"
+supportsTransactions = true
+supportsExplain = true
+[contributions.queryDrivers.authSchema]
+type = "object"
+required = ["host", "port", "username", "database"]
+[contributions.queryDrivers.authSchema.properties]
+host = { type = "string", default = "127.0.0.1" }
+port = { type = "integer", default = 5432 }
+username = { type = "string", default = "postgres" }
+password = { type = "string", format = "secretRef", description = "Vault reference e.g. ${secret:pg_password}" }
+database = { type = "string", default = "postgres" }
+tlsMode = { type = "string", enum = ["disable", "prefer", "require"], default = "prefer" }
+envTier = { type = "string", enum = ["local", "dev", "staging", "prod"], default = "local" }
+sshTunnel = { type = "object", properties = { host = { type = "string" }, port = { type = "integer", default = 22 }, user = { type = "string" }, authSecretRef = { type = "string" } } }
+
+[[contributions.queryDrivers]]
+driverId = "mysql"
+displayName = "MySQL / MariaDB"
+supportsTransactions = true
+supportsExplain = true
+[contributions.queryDrivers.authSchema]
+type = "object"
+required = ["host", "port", "username"]
+[contributions.queryDrivers.authSchema.properties]
+host = { type = "string", default = "127.0.0.1" }
+port = { type = "integer", default = 3306 }
+username = { type = "string", default = "root" }
+password = { type = "string", format = "secretRef", description = "Vault reference e.g. ${secret:mysql_password}" }
+database = { type = "string" }
+tlsMode = { type = "string", enum = ["disable", "prefer", "require"], default = "prefer" }
+envTier = { type = "string", enum = ["local", "dev", "staging", "prod"], default = "local" }
+sshTunnel = { type = "object", properties = { host = { type = "string" }, port = { type = "integer", default = 22 }, user = { type = "string" }, authSecretRef = { type = "string" } } }
+
+[[contributions.queryDrivers]]
+driverId = "redis"
+displayName = "Redis"
+supportsTransactions = false
+supportsExplain = true
+[contributions.queryDrivers.authSchema]
+type = "object"
+required = ["host", "port"]
+[contributions.queryDrivers.authSchema.properties]
+host = { type = "string", default = "127.0.0.1" }
+port = { type = "integer", default = 6379 }
+username = { type = "string" }
+password = { type = "string", format = "secretRef", description = "Vault reference e.g. ${secret:redis_password}" }
+dbIndex = { type = "integer", minimum = 0, maximum = 15, default = 0 }
+keySeparator = { type = "string", default = ":" }
+tlsMode = { type = "string", enum = ["disable", "require"], default = "disable" }
+envTier = { type = "string", enum = ["local", "dev", "staging", "prod"], default = "local" }
+sshTunnel = { type = "object", properties = { host = { type = "string" }, port = { type = "integer", default = 22 }, user = { type = "string" }, authSecretRef = { type = "string" } } }
+
+# --- Extension Point 3: Tasks ---
+
+[[contributions.tasks]]
+id = "parse_uri"
+name = "Parse Database Connection URI"
+description = "Parses mysql://, postgres://, redis://, or sqlite:// URI into structured connection config without echoing plaintext credentials."
+risk = "read"
+handler = "db.parse_uri"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["uri"]
+[contributions.tasks.inputSchema.properties]
+uri = { type = "string" }
+secretKeyName = { type = "string" }
+
+[[contributions.tasks]]
+id = "discover_local"
+name = "Discover Local Database Candidates (Read-Only)"
+description = "Scans compose.yaml, .env key templates (never values), and local SQLite files to produce promotable local connection candidates."
+risk = "read"
+handler = "db.discover_local"
+
+[[contributions.tasks]]
+id = "schema_symbols"
+name = "Fetch Schema Autocomplete Symbols"
+description = "Returns lightweight table, view, and column symbol table for SQL editor autocompletion."
+risk = "read"
+handler = "db.schema_symbols"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["connectionId"]
+[contributions.tasks.inputSchema.properties]
+connectionId = { type = "string" }
+
+[[contributions.tasks]]
+id = "table_ddl"
+name = "Inspect Table DDL"
+description = "Returns CREATE TABLE DDL statement and metadata for a table."
+risk = "read"
+handler = "db.table_ddl"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["connectionId", "table"]
+[contributions.tasks.inputSchema.properties]
+connectionId = { type = "string" }
+table = { type = "string" }
+
+# --- Extension Point 7b: Remediators ---
+
+[[contributions.remediators]]
+id = "db-connection-check"
+title = "Diagnose database connectivity & Vault credentials"
+description = "Verify target database host/port reachability, TLS mode, SSH tunnel settings, and Vault secret reference."
+tier = "r1"
+risk = "read"
+
+# --- Extension Point 8: Strictly Read-Only Dynamic MCP Tools ---
+
+[[contributions.mcpTools]]
+name = "db_schema_inspect"
+description = "Read-only schema/table/column or Redis cursor-SCAN key prefix tree inspection."
+risk = "read"
+handler = "mcp.db_schema_inspect"
+maxOutputBytes = 16384
+[contributions.mcpTools.inputSchema]
+type = "object"
+required = ["connectionId"]
+[contributions.mcpTools.inputSchema.properties]
+connectionId = { type = "string" }
+parentNode = { type = "string" }
+
+[[contributions.mcpTools]]
+name = "db_query_readonly"
+description = "Strictly read-only SQL/Redis query execution with automatic row cap, redaction, and rejection of all Mutate/Destructive statements."
+risk = "read"
+handler = "mcp.db_query_readonly"
+maxOutputBytes = 20480
+[contributions.mcpTools.inputSchema]
+type = "object"
+required = ["connectionId", "statement"]
+[contributions.mcpTools.inputSchema.properties]
+connectionId = { type = "string" }
+statement = { type = "string" }
+maxRows = { type = "integer", default = 50, maximum = 200 }
+
+[[contributions.mcpTools]]
+name = "db_explain"
+description = "Read-only EXPLAIN / EXPLAIN QUERY PLAN analysis for a statement."
+risk = "read"
+handler = "mcp.db_explain"
+maxOutputBytes = 12288
+[contributions.mcpTools.inputSchema]
+type = "object"
+required = ["connectionId", "statement"]
+[contributions.mcpTools.inputSchema.properties]
+connectionId = { type = "string" }
+statement = { type = "string" }

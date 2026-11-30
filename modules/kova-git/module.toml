@@ -1,0 +1,341 @@
+id = "kova-git"
+name = "Kova Git, Worktree & Change Review"
+version = "0.2.0"
+description = "Git commit topology (TopologyGraph IR), first-class Worktree lifecycle linked with P3 scope, zero-worktree-pollution code & polymorphic document Diff, and R1/R2/R3 repository diagnostics."
+runtime = "l2QuickJs"
+capabilities = [
+  "fsRead",
+  "execRegistered",
+  "mcpExpose",
+]
+
+[runtimeConfig]
+entry = "index.js"
+maxMemoryMb = 32
+timeoutMs = 15000
+
+# --- Extension Point 1: Detector ---
+
+[[contributions.detectors]]
+id = "git-repository"
+name = "Git Repository"
+filePatterns = [".git"]
+confidence = 0.99
+
+# --- Extension Point 3: Tasks ---
+
+[[contributions.tasks]]
+id = "status"
+name = "Git Working Tree Status"
+description = "Parses `git status --porcelain=v2 -b` into structured branch, ahead/behind, staged, unstaged, untracked, and conflict state."
+risk = "read"
+handler = "gitStatus"
+
+[[contributions.tasks]]
+id = "topology"
+name = "Git Commit & Worktree Topology"
+description = "Builds standard TopologyGraph Render IR over commits, branches, HEAD, and active worktrees."
+risk = "read"
+handler = "gitTopology"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+limit = { type = "integer", default = 30 }
+
+[[contributions.tasks]]
+id = "stage"
+name = "Stage Files"
+description = "Stages specified paths using vectorized `git add -- <paths>`."
+risk = "mutate"
+handler = "gitStage"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["paths"]
+[contributions.tasks.inputSchema.properties]
+paths = { type = "array", items = { type = "string" } }
+
+[[contributions.tasks]]
+id = "unstage"
+name = "Unstage Files"
+description = "Unstages specified paths using vectorized `git restore --staged`."
+risk = "mutate"
+handler = "gitUnstage"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["paths"]
+[contributions.tasks.inputSchema.properties]
+paths = { type = "array", items = { type = "string" } }
+
+[[contributions.tasks]]
+id = "commit"
+name = "Create Git Commit"
+description = "Creates a Git commit with the provided message."
+risk = "mutate"
+handler = "gitCommit"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["message"]
+[contributions.tasks.inputSchema.properties]
+message = { type = "string" }
+
+[[contributions.tasks]]
+id = "fetch"
+name = "Git Fetch"
+description = "Fetches updates from a remote without modifying working tree."
+risk = "mutate"
+handler = "gitFetch"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+remote = { type = "string" }
+
+[[contributions.tasks]]
+id = "pull"
+name = "Git Pull"
+description = "Pulls updates from remote into current branch."
+risk = "mutate"
+handler = "gitPull"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+remote = { type = "string" }
+branch = { type = "string" }
+
+[[contributions.tasks]]
+id = "push"
+name = "Git Push"
+description = "Pushes current branch to remote (non-force)."
+risk = "mutate"
+handler = "gitPush"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+remote = { type = "string" }
+branch = { type = "string" }
+
+[[contributions.tasks]]
+id = "push_force"
+name = "Git Force Push (Destructive)"
+description = "Force-pushes branch history (marked Destructive to require trusted approval)."
+risk = "destructive"
+handler = "gitPushForce"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+remote = { type = "string" }
+branch = { type = "string" }
+withLease = { type = "boolean", default = true }
+
+[[contributions.tasks]]
+id = "discard_changes"
+name = "Discard Working Tree Changes (Destructive)"
+description = "Discards uncommitted changes or resets working tree (marked Destructive to require trusted approval)."
+risk = "destructive"
+handler = "gitDiscardChanges"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+paths = { type = "array", items = { type = "string" } }
+hardResetRev = { type = "string" }
+
+[[contributions.tasks]]
+id = "branch_switch"
+name = "Switch or Create Branch"
+description = "Switches to an existing branch or creates a new branch (`create: true`)."
+risk = "mutate"
+handler = "gitBranchSwitch"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["branch"]
+[contributions.tasks.inputSchema.properties]
+branch = { type = "string" }
+create = { type = "boolean", default = false }
+startPoint = { type = "string" }
+
+[[contributions.tasks]]
+id = "worktree_list"
+name = "List Git Worktrees"
+description = "Lists Git worktrees and cross-references kernel P3 Worktree scope registry."
+risk = "read"
+handler = "worktreeList"
+
+[[contributions.tasks]]
+id = "worktree_create"
+name = "Create Isolated Git Worktree"
+description = "Creates a parallel Git worktree and registers it in kernel P3 Worktree Hub."
+risk = "mutate"
+handler = "worktreeCreate"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["branch", "path"]
+[contributions.tasks.inputSchema.properties]
+branch = { type = "string" }
+path = { type = "string" }
+createBranch = { type = "boolean", default = true }
+startPoint = { type = "string" }
+name = { type = "string" }
+
+[[contributions.tasks]]
+id = "worktree_remove"
+name = "Remove Git Worktree (Destructive)"
+description = "Removes a Git worktree directory and deregisters it from P3 Worktree Hub."
+risk = "destructive"
+handler = "worktreeRemove"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["path"]
+[contributions.tasks.inputSchema.properties]
+path = { type = "string" }
+force = { type = "boolean", default = false }
+
+[[contributions.tasks]]
+id = "worktree_prune"
+name = "Prune Stale Git Worktrees"
+description = "Prunes stale Git worktree administrative files."
+risk = "mutate"
+handler = "worktreePrune"
+
+[[contributions.tasks]]
+id = "diff"
+name = "Code & Polymorphic Document Diff (Zero Worktree Pollution)"
+description = "Returns standard DiffView Render IR with +n/-n stats; extracts non-text/office/structured documents via `git show` into isolated staging and delegates to kernel differs."
+risk = "read"
+handler = "gitDiff"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+leftRev = { type = "string" }
+rightRev = { type = "string" }
+staged = { type = "boolean" }
+path = { type = "string" }
+mode = { type = "string", enum = ["unified", "split"] }
+
+[[contributions.tasks]]
+id = "extract_rev"
+name = "Extract Git Revision File to Isolated Staging"
+description = "Reads a file at `<rev>:<relPath>` via `git show` into kernel isolated staging without ever touching the working tree."
+risk = "read"
+handler = "gitExtractRev"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["rev", "path"]
+[contributions.tasks.inputSchema.properties]
+rev = { type = "string" }
+path = { type = "string" }
+
+[[contributions.tasks]]
+id = "health_check"
+name = "Git Repository Health Inspection"
+description = "Checks uninitialized submodules (R1), merge conflicts with base/ours/theirs summaries (R3 IDE jump), and Detached HEAD warnings."
+risk = "read"
+handler = "gitHealthCheck"
+
+[[contributions.tasks]]
+id = "submodule_init"
+name = "Initialize Git Submodules (R1)"
+description = "Runs `git submodule update --init --recursive`."
+risk = "mutate"
+handler = "gitSubmoduleInit"
+
+# --- Extension Point 6b: Differ ---
+
+[[contributions.differs]]
+id = "git-code-diff"
+extensions = ["rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "cpp", "h", "css", "sh", "sql", "xml", "ini"]
+handler = "diffGitHandler"
+
+# --- Extension Point 7: Diagnostics & Remediators ---
+
+[[contributions.diagnostics]]
+id = "git-merge-conflict"
+name = "Git Merge Conflict"
+pattern = "(?m)CONFLICT \\([^)]+\\): Merge conflict in (?P<file>[^\\n]+)"
+severity = "error"
+summaryTemplate = "Git merge conflict in $1"
+remediationId = "git-conflict-ide"
+
+[[contributions.diagnostics]]
+id = "git-uninitialized-submodule"
+name = "Uninitialized Git Submodule"
+pattern = "(?m)^-([0-9a-f]{40})\\s+([^\\s]+)"
+severity = "warning"
+summaryTemplate = "Uninitialized Git submodule `$2`"
+remediationId = "git-submodule-init"
+
+[[contributions.remediators]]
+id = "git-submodule-init"
+title = "Initialize Git submodules"
+description = "Runs `git submodule update --init --recursive` to populate uninitialized submodules."
+tier = "r1"
+risk = "mutate"
+handler = "submodule_init"
+
+[[contributions.remediators]]
+id = "git-conflict-ide"
+title = "Open conflicted file in external merge tool / IDE"
+description = "Jumps to the conflicted file in the user's preferred IDE or merge tool."
+tier = "r3"
+risk = "read"
+
+# --- Extension Point 8: Dynamic MCP Tools ---
+
+[[contributions.mcpTools]]
+name = "git_status"
+description = "Structured Git working tree status (porcelain v2 branch, ahead/behind, staged, unstaged, conflicts)."
+risk = "read"
+handler = "gitStatus"
+maxOutputBytes = 12288
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+
+[[contributions.mcpTools]]
+name = "git_topology"
+description = "Commit history, branch pointers, and Git worktrees as TopologyGraph Render IR."
+risk = "read"
+handler = "gitTopology"
+maxOutputBytes = 16384
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+limit = { type = "integer", default = 25 }
+
+[[contributions.mcpTools]]
+name = "git_diff"
+description = "Zero-worktree-pollution code or polymorphic document diff between revisions or working tree."
+risk = "read"
+handler = "gitDiff"
+maxOutputBytes = 20480
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+leftRev = { type = "string" }
+rightRev = { type = "string" }
+staged = { type = "boolean" }
+path = { type = "string" }
+mode = { type = "string", enum = ["unified", "split"] }
+
+[[contributions.mcpTools]]
+name = "git_worktrees"
+description = "List active Git worktrees and P3 Worktree Hub linkage."
+risk = "read"
+handler = "worktreeList"
+maxOutputBytes = 8192
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+
+[[contributions.mcpTools]]
+name = "git_health"
+description = "Inspect uninitialized submodules, merge conflicts (base/ours/theirs summary), and detached HEAD state."
+risk = "read"
+handler = "gitHealthCheck"
+maxOutputBytes = 12288
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }

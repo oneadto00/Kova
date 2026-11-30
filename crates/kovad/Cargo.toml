@@ -1,0 +1,22 @@
+[package]
+name = "kovad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Resident user-level microkernel daemon for Kova v2"
+
+[[bin]]
+name = "kovad"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+kova-ipc = { workspace = true }
+kova-kernel = { workspace = true }
+kova-protocol = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }

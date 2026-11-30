@@ -1,0 +1,346 @@
+id = "kova-fullstack"
+name = "Kova Fullstack Orchestrator & Diagnostics"
+version = "0.2.0"
+description = "Read-only fullstack stack discovery (Docker Compose, Node, Rust, Python, Go, Java, .kova.yaml), hybrid Native+Docker P1 Service DAG registration, port guard, and multi-language R1/R2/R3 diagnostics."
+runtime = "l2QuickJs"
+capabilities = [
+  "fsRead",
+  "execRegistered",
+  "serviceRegister",
+  "netLocal",
+  "mcpExpose",
+]
+
+[runtimeConfig]
+entry = "index.js"
+maxMemoryMb = 32
+timeoutMs = 15000
+
+# --- Extension Point 1: Read-Only Stack Detectors ---
+
+[[contributions.detectors]]
+id = "docker-compose"
+name = "Docker Compose Stack"
+filePatterns = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"]
+confidence = 0.98
+
+[[contributions.detectors]]
+id = "dockerfile"
+name = "Dockerfile"
+filePatterns = ["Dockerfile", "**/Dockerfile"]
+confidence = 0.85
+
+[[contributions.detectors]]
+id = "node-package"
+name = "Node.js / Frontend Package"
+filePatterns = ["package.json", "**/package.json"]
+confidence = 0.95
+
+[[contributions.detectors]]
+id = "rust-cargo"
+name = "Rust Cargo Workspace"
+filePatterns = ["Cargo.toml", "**/Cargo.toml"]
+confidence = 0.96
+
+[[contributions.detectors]]
+id = "python-project"
+name = "Python Project"
+filePatterns = ["pyproject.toml", "requirements.txt", "**/pyproject.toml"]
+confidence = 0.94
+
+[[contributions.detectors]]
+id = "go-module"
+name = "Go Module"
+filePatterns = ["go.mod", "**/go.mod"]
+confidence = 0.95
+
+[[contributions.detectors]]
+id = "java-project"
+name = "Java Maven / Gradle Project"
+filePatterns = ["pom.xml", "build.gradle", "build.gradle.kts", "**/pom.xml", "**/build.gradle*"]
+confidence = 0.92
+
+[[contributions.detectors]]
+id = "kova-blueprint"
+name = "Kova Team Blueprint"
+filePatterns = [".kova.yaml", ".kova.yml"]
+confidence = 0.99
+
+# --- Extension Point 2: Declarative Baseline Service Template ---
+
+[[contributions.services]]
+id = "compose-stack"
+name = "Docker Compose Stack"
+exe = "docker"
+args = ["compose", "up"]
+ports = []
+
+# --- Extension Point 3: Tasks ---
+
+[[contributions.tasks]]
+id = "discover_stack"
+name = "Discover Fullstack Topology (Read-Only)"
+description = "Read-only scan of Compose, Dockerfile, Node, Rust, Python, Go, Java, and optional .kova.yaml blueprint."
+risk = "read"
+handler = "discoverStack"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+applyBlueprint = { type = "boolean", description = "Merge .kova.yaml dependency edges and health probes into candidates without overwriting native commands." }
+
+[[contributions.tasks]]
+id = "register_services"
+name = "Register Hybrid Service DAG"
+description = "Registers discovered Native and Docker Compose services into kernel P1 Service DAG, checks ports, and returns TopologyGraph Render IR."
+risk = "mutate"
+handler = "registerServices"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+applyBlueprint = { type = "boolean" }
+serviceIds = { type = "array", items = { type = "string" } }
+
+[[contributions.tasks]]
+id = "check_ports"
+name = "Check Local Service Port Guard"
+description = "Inspects service or explicit TCP ports for listener conflicts and generates R1 remediation plans."
+risk = "read"
+handler = "checkPorts"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+ports = { type = "array", items = { type = "integer" } }
+
+[[contributions.tasks]]
+id = "diagnose_output"
+name = "Diagnose Multi-Language Build/Runtime Logs"
+description = "Parses Rust, TypeScript, Vite/ESLint, Python, Go, Java, and Docker errors into deduplicated diagnostics with R1/R2/R3 remediations."
+risk = "read"
+handler = "diagnoseOutput"
+[contributions.tasks.inputSchema]
+type = "object"
+required = ["text"]
+[contributions.tasks.inputSchema.properties]
+text = { type = "string" }
+source = { type = "string" }
+upstreamServiceId = { type = "string" }
+
+[[contributions.tasks]]
+id = "sync_deps"
+name = "Sync Project Dependencies"
+description = "R1 remediation executing the detected package manager install (pnpm/npm/yarn/uv/cargo) using vectorized arguments."
+risk = "mutate"
+handler = "syncDeps"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+ecosystem = { type = "string", enum = ["auto", "node", "python", "rust"] }
+
+[[contributions.tasks]]
+id = "autofix_lint"
+name = "Run Official Deterministic Autofix (R2)"
+description = "Runs project linter deterministic autofix (ruff check --fix, eslint --fix, or cargo clippy --fix)."
+risk = "mutate"
+handler = "autofixLint"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+tool = { type = "string", enum = ["auto", "ruff", "eslint", "clippy"] }
+
+[[contributions.tasks]]
+id = "probe_toolchains"
+name = "Probe Fullstack Host Toolchains"
+description = "Probes host toolchains (docker, node, pnpm, npm, python3, uv, cargo, go, java) with OS-aware R1 installation guides."
+risk = "read"
+handler = "probeToolchains"
+[contributions.tasks.inputSchema]
+type = "object"
+[contributions.tasks.inputSchema.properties]
+tools = { type = "array", items = { type = "string" } }
+
+# --- Extension Point 7a: Multi-Language Diagnostic Rules ---
+
+[[contributions.diagnostics]]
+id = "rust-compiler-error"
+name = "Rust Compiler Error"
+pattern = "(?m)error\\[(E\\d{4})\\]: ([^\\n]+)(?:\\n\\s*-->\\s*(?P<file>[^:\\n]+):(?P<line>\\d+):(?P<col>\\d+))?"
+severity = "error"
+summaryTemplate = "Rust $1: $2"
+remediationId = "ide-handoff"
+
+[[contributions.diagnostics]]
+id = "ts-compiler-error"
+name = "TypeScript Compiler Error"
+pattern = "(?m)(?P<file>[^\\s(:\\n]+\\.tsx?)(?:\\((?P<line>\\d+),(?P<col>\\d+)\\)|:(?P<line2>\\d+):(?P<col2>\\d+))\\s*[:-]\\s*error\\s+(TS\\d+):\\s*([^\\n]+)"
+severity = "error"
+summaryTemplate = "TypeScript $6: $7"
+remediationId = "ide-handoff"
+
+[[contributions.diagnostics]]
+id = "vite-eslint-error"
+name = "Vite / ESLint Error"
+pattern = "(?m)(?:\\[vite\\]|ESLint|Internal server error:)\\s*([^\\n]+)"
+severity = "error"
+summaryTemplate = "Frontend build/lint error: $1"
+remediationId = "eslint-fix"
+
+[[contributions.diagnostics]]
+id = "python-traceback"
+name = "Python Traceback"
+pattern = "(?m)File \"(?P<file>[^\"]+)\", line (?P<line>\\d+)(?:, in ([^\\n]+))?"
+severity = "error"
+summaryTemplate = "Python runtime traceback at $1:$2"
+remediationId = "ide-handoff"
+
+[[contributions.diagnostics]]
+id = "python-missing-module"
+name = "Python Missing Module"
+pattern = "(?m)ModuleNotFoundError: No module named '([^']+)'"
+severity = "error"
+summaryTemplate = "Python missing dependency `$1`"
+remediationId = "sync-python-deps"
+
+[[contributions.diagnostics]]
+id = "node-missing-module"
+name = "Node Missing Module"
+pattern = "(?m)Cannot find (?:module|package) '([^']+)'"
+severity = "error"
+summaryTemplate = "Node missing dependency `$1`"
+remediationId = "sync-node-deps"
+
+[[contributions.diagnostics]]
+id = "go-panic"
+name = "Go Panic"
+pattern = "(?m)panic:\\s*([^\\n]+)"
+severity = "error"
+summaryTemplate = "Go panic: $1"
+remediationId = "ide-handoff"
+
+[[contributions.diagnostics]]
+id = "java-exception"
+name = "Java Exception"
+pattern = "(?m)(?:Exception in thread \"[^\"]+\"\\s+([a-zA-Z0-9_.]+(?:Exception|Error)[^\\n]*)|([a-z][a-z0-9_]*\\.[a-zA-Z0-9_.]*(?:Exception|Error)[^\\n]*))"
+severity = "error"
+summaryTemplate = "Java exception: $0"
+remediationId = "ide-handoff"
+
+[[contributions.diagnostics]]
+id = "docker-nonzero-exit"
+name = "Docker Container Non-Zero Exit"
+pattern = "(?m)(?:exited with code ([1-9]\\d*)|Cannot connect to the Docker daemon[^\\n]*)"
+severity = "error"
+summaryTemplate = "Docker runtime failure: $0"
+remediationId = "docker-daemon-guide"
+
+[[contributions.diagnostics]]
+id = "port-in-use"
+name = "TCP Port Already In Use"
+pattern = "(?mi)(?:EADDRINUSE|address already in use)[^\\n]*?(?::(\\d{2,5}))"
+severity = "error"
+summaryTemplate = "Port $1 already in use"
+remediationId = "port-conflict-guide"
+
+# --- Extension Point 7b: R1 / R2 / R3 Remediators ---
+
+[[contributions.remediators]]
+id = "sync-node-deps"
+title = "Install Node dependencies"
+description = "Synchronize missing Node packages via project package manager (pnpm/npm/yarn)."
+tier = "r1"
+risk = "mutate"
+handler = "sync_deps"
+
+[[contributions.remediators]]
+id = "sync-python-deps"
+title = "Sync Python environment (uv sync)"
+description = "Synchronize missing Python packages via uv sync or virtual environment."
+tier = "r1"
+risk = "mutate"
+handler = "sync_deps"
+
+[[contributions.remediators]]
+id = "docker-daemon-guide"
+title = "Start Docker daemon or inspect container logs"
+description = "Verify Docker Desktop / dockerd is running and inspect failing container startup logs."
+tier = "r1"
+risk = "read"
+
+[[contributions.remediators]]
+id = "port-conflict-guide"
+title = "Inspect and release conflicting TCP port"
+description = "Run kova-fullstack:check_ports to identify the owning PID/container and generate a KillPortOwner R1 plan."
+tier = "r1"
+risk = "read"
+handler = "check_ports"
+
+[[contributions.remediators]]
+id = "eslint-fix"
+title = "Run ESLint deterministic autofix"
+description = "Executes `npx eslint --fix .` to resolve deterministic lint issues."
+tier = "r2"
+risk = "mutate"
+handler = "autofix_lint"
+
+[[contributions.remediators]]
+id = "ruff-fix"
+title = "Run Ruff deterministic autofix"
+description = "Executes `ruff check --fix .` to resolve deterministic Python lint issues."
+tier = "r2"
+risk = "mutate"
+handler = "autofix_lint"
+
+[[contributions.remediators]]
+id = "cargo-clippy-fix"
+title = "Run Cargo Clippy deterministic autofix"
+description = "Executes `cargo clippy --fix --allow-dirty` to resolve deterministic Rust lint warnings."
+tier = "r2"
+risk = "mutate"
+handler = "autofix_lint"
+
+[[contributions.remediators]]
+id = "ide-handoff"
+title = "Open error location in preferred IDE"
+description = "Jump directly to the exact file:line:col in the configured external IDE or hand off diagnostic context to AI MCP."
+tier = "r3"
+risk = "read"
+
+# --- Extension Point 8: Dynamic MCP Tools ---
+
+[[contributions.mcpTools]]
+name = "stack_discover"
+description = "Read-only fullstack workspace discovery (Docker Compose, Node, Rust, Python, Go, Java, lockfile conflicts, .kova.yaml blueprint)."
+risk = "read"
+handler = "discoverStack"
+maxOutputBytes = 16384
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+applyBlueprint = { type = "boolean" }
+
+[[contributions.mcpTools]]
+name = "port_guard"
+description = "Check local TCP ports for listener conflicts and identify owning PIDs or containers."
+risk = "read"
+handler = "checkPorts"
+maxOutputBytes = 8192
+[contributions.mcpTools.inputSchema]
+type = "object"
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+ports = { type = "array", items = { type = "integer" } }
+
+[[contributions.mcpTools]]
+name = "diagnose_text"
+description = "Extract deduplicated multi-language compiler/runtime diagnostics and R1/R2/R3 remediation plans from log output."
+risk = "read"
+handler = "diagnoseOutput"
+maxOutputBytes = 16384
+[contributions.mcpTools.inputSchema]
+type = "object"
+required = ["text"]
+[contributions.mcpTools.inputSchema.properties]
+scope = { type = "object" }
+text = { type = "string" }
+source = { type = "string" }
+upstreamServiceId = { type = "string" }

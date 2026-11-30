@@ -1,0 +1,43 @@
+[package]
+name = "kova-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Domain-agnostic microkernel implementing the 6 orthogonal primitives of Kova v2"
+
+[dependencies]
+kova-protocol = { workspace = true }
+kova-ipc = { workspace = true }
+
+aes-gcm = { workspace = true }
+alacritty_terminal = { workspace = true }
+argon2 = { workspace = true }
+base64 = { workspace = true }
+dirs = { workspace = true }
+hex = { workspace = true }
+keyring = { workspace = true }
+notify = { workspace = true }
+portable-pty = { workspace = true }
+rand = { workspace = true }
+regex = { workspace = true }
+rquickjs = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sysinfo = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+toml = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

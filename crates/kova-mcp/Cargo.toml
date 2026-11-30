@@ -1,0 +1,22 @@
+[package]
+name = "kova-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Thin dynamic stdio MCP adapter for Kova v2 (zero domain hardcoding, stderr-only logs)"
+
+[[bin]]
+name = "kova-mcp"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+kova-ipc = { workspace = true }
+kova-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

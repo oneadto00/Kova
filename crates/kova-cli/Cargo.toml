@@ -1,0 +1,21 @@
+[package]
+name = "kova-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Thin CLI client for Kova v2 daemon (depends strictly on kova-protocol and kova-ipc)"
+
+[[bin]]
+name = "kova"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+kova-ipc = { workspace = true }
+kova-protocol = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

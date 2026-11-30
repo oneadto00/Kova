@@ -1,0 +1,1271 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Code2,
+  Database,
+  Download,
+  FileSearch,
+  History,
+  Lock,
+  Play,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Square,
+  Table2,
+  Trash2,
+  Unlock,
+} from "lucide-react";
+import { kovaApi, KovaRpcError } from "../api/daemon";
+import { ArtifactListView } from "../render-ir/ArtifactListView";
+import { DataTableView } from "../render-ir/DataTableView";
+import { RenderIrView } from "../render-ir/RenderIrView";
+import { TreeJsonView } from "../render-ir/TreeJsonView";
+import { useKovaStore } from "../state/store";
+import type {
+  ArtifactRecord,
+  ConnectionRecord,
+  DataTablePage,
+  ExportFormat,
+  JsonValue,
+  LocalDbCandidate,
+  QuerySessionInfo,
+  RenderIr,
+  SchemaNode,
+} from "../types/protocol";
+
+const SQL_KEYWORDS = [
+  "SELECT",
+  "FROM",
+  "WHERE",
+  "JOIN",
+  "LEFT JOIN",
+  "INNER JOIN",
+  "GROUP BY",
+  "ORDER BY",
+  "LIMIT",
+  "OFFSET",
+  "INSERT INTO",
+  "UPDATE",
+  "DELETE FROM",
+  "CREATE TABLE",
+  "EXPLAIN",
+  "COUNT(*)",
+  "DISTINCT",
+];
+
+const REDIS_COMMANDS = [
+  "GET",
+  "SET",
+  "HGETALL",
+  "LRANGE",
+  "SMEMBERS",
+  "ZRANGE",
+  "TTL",
+  "TYPE",
+  "SCAN 0 COUNT 50",
+  "INFO",
+  "DBSIZE",
+  "SELECT",
+];
+
+function extractAutocompleteSymbols(raw: JsonValue): string[] {
+  const out = new Set<string>();
+  const walk = (val: JsonValue) => {
+    if (!val) return;
+    if (Array.isArray(val)) {
+      val.forEach(walk);
+    } else if (typeof val === "object") {
+      if (typeof val.name === "string" && val.name) out.add(val.name);
+      if (typeof val.table === "string" && val.table) out.add(val.table);
+      if (Array.isArray(val.tables)) {
+        val.tables.forEach((t) => {
+          if (typeof t === "string") out.add(t);
+          else walk(t);
+        });
+      }
+      if (Array.isArray(val.columns)) {
+        val.columns.forEach((c) => {
+          if (typeof c === "string") out.add(c);
+          else walk(c);
+        });
+      }
+      if (Array.isArray(val.nodes)) {
+        val.nodes.forEach(walk);
+      }
+    }
+  };
+  walk(raw);
+  return Array.from(out).sort();
+}
+
+export const DatabaseWorkspace: React.FC = () => {
+  const {
+    activeScope,
+    connections,
+    openConnectionModal,
+    syncSnapshot,
+    waitForApprovalDecision,
+    setQuickPreview,
+    pushToast,
+  } = useKovaStore();
+
+  const [activeConnId, setActiveConnId] = useState<string | null>(null);
+  const [session, setSession] = useState<QuerySessionInfo | null>(null);
+  const [openingSession, setOpeningSession] = useState(false);
+
+  // Auto-discovered local DB candidates
+  const [candidates, setCandidates] = useState<LocalDbCandidate[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+
+  // Schema / Key browser state
+  const [rootNodes, setRootNodes] = useState<SchemaNode[]>([]);
+  const [childrenByNode, setChildrenByNode] = useState<Record<string, SchemaNode[]>>({});
+  const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
+  const [loadingNode, setLoadingNode] = useState<string | null>(null);
+  const [redisDb, setRedisDb] = useState(0);
+
+  // Console editor state
+  const [statement, setStatement] = useState("SELECT 1 AS ok;");
+  const [maxRows, setMaxRows] = useState(200);
+  const [symbols, setSymbols] = useState<string[]>([]);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [history, setHistory] = useState<string[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [topHeightPct, setTopHeightPct] = useState(38);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Execution results state
+  const [running, setRunning] = useState(false);
+  const [activeExecId, setActiveExecId] = useState<string | null>(null);
+  const [resultPage, setResultPage] = useState<DataTablePage | null>(null);
+  const [resultMeta, setResultMeta] = useState<{
+    durationMs: number;
+    affectedRows?: number;
+  } | null>(null);
+  const [explainIr, setExplainIr] = useState<RenderIr | null>(null);
+  const [ddlIr, setDdlIr] = useState<RenderIr | null>(null);
+  const [execError, setExecError] = useState<{ message: string; isReadOnlyLocked: boolean } | null>(
+    null,
+  );
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exportedArtifacts, setExportedArtifacts] = useState<ArtifactRecord[]>([]);
+  const [nowTick, setNowTick] = useState(Date.now());
+
+  const activeConn = useMemo(
+    () => connections.find((c) => c.id === activeConnId) ?? null,
+    [connections, activeConnId],
+  );
+
+  // Countdown tick for time-limited Staging/Prod unlock
+  useEffect(() => {
+    if (!session?.unlockExpiresAt) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [session?.unlockExpiresAt]);
+
+  const unlockRemainingSecs = session?.unlockExpiresAt
+    ? Math.max(0, Math.ceil((session.unlockExpiresAt - nowTick) / 1000))
+    : 0;
+  const isProtectedTier = activeConn?.envTier === "staging" || activeConn?.envTier === "prod";
+  const isSessionUnlocked =
+    session !== null &&
+    session.mode === "readWrite" &&
+    (!isProtectedTier || unlockRemainingSecs > 0);
+
+  // Open a governed QuerySession whenever user selects a connection
+  const selectConnection = useCallback(
+    async (conn: ConnectionRecord) => {
+      setActiveConnId(conn.id);
+      setOpeningSession(true);
+      setRootNodes([]);
+      setChildrenByNode({});
+      setExpandedNodes({});
+      setResultPage(null);
+      setResultMeta(null);
+      setExplainIr(null);
+      setDdlIr(null);
+      setExecError(null);
+
+      try {
+        if (session) {
+          void kovaApi.querySessionClose(session.sessionId).catch(() => {});
+        }
+        const initialMode =
+          conn.envTier === "staging" || conn.envTier === "prod" ? "readOnly" : "readWrite";
+        const opened = await kovaApi.querySessionOpen(conn.id, initialMode);
+        setSession(opened);
+
+        if (conn.driver === "redis") {
+          setStatement("SCAN 0 COUNT 50");
+        } else {
+          setStatement("SELECT 1 AS ok;");
+        }
+
+        // Lazy-load root schema / key nodes
+        const tree = await kovaApi.querySchemaTree(opened.sessionId);
+        setRootNodes(tree.nodes);
+
+        // Load schema autocomplete symbols in background
+        void kovaApi
+          .moduleRunTask<JsonValue>({
+            moduleId: "kova-db",
+            taskId: "schema_symbols",
+            scope: activeScope,
+            input: { connectionId: conn.id },
+          })
+          .then((res) => setSymbols(extractAutocompleteSymbols(res)))
+          .catch(() => setSymbols([]));
+      } catch (err) {
+        setSession(null);
+        pushToast(
+          "err",
+          `Failed opening session for ${conn.name}`,
+          err instanceof Error ? err.message : String(err),
+        );
+      } finally {
+        setOpeningSession(false);
+      }
+    },
+    [activeScope, pushToast, session],
+  );
+
+  // Auto-select first connection if none active
+  useEffect(() => {
+    if (!activeConnId && connections.length > 0) {
+      void selectConnection(connections[0]);
+    }
+  }, [activeConnId, connections, selectConnection]);
+
+  const handleDiscoverLocal = async () => {
+    setDiscovering(true);
+    try {
+      const res = await kovaApi.moduleRunTask<{ candidates?: LocalDbCandidate[] }>({
+        moduleId: "kova-db",
+        taskId: "discover_local",
+        scope: activeScope,
+        input: {},
+      });
+      const list = res.candidates ?? [];
+      setCandidates(list);
+      pushToast("ok", `Discovered ${list.length} local database candidate(s)`);
+    } catch (err) {
+      pushToast("err", "Local DB discovery failed", err instanceof Error ? err.message : String(err));
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const toggleTreeNode = async (node: SchemaNode) => {
+    if (!session) return;
+    const isOpen = Boolean(expandedNodes[node.id]);
+    if (isOpen) {
+      setExpandedNodes((prev) => ({ ...prev, [node.id]: false }));
+      return;
+    }
+    setExpandedNodes((prev) => ({ ...prev, [node.id]: true }));
+    if (node.hasChildren && !childrenByNode[node.id]) {
+      setLoadingNode(node.id);
+      try {
+        const res = await kovaApi.querySchemaTree(session.sessionId, node.id);
+        setChildrenByNode((prev) => ({ ...prev, [node.id]: res.nodes }));
+      } catch (err) {
+        pushToast("err", `Failed expanding ${node.name}`, err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoadingNode(null);
+      }
+    }
+  };
+
+  const getActiveStatement = (): string => {
+    const el = editorRef.current;
+    if (el && el.selectionStart !== el.selectionEnd) {
+      return statement.slice(el.selectionStart, el.selectionEnd).trim();
+    }
+    return statement.trim();
+  };
+
+  const executeStatement = async (explicitSql?: string, approvalId?: string, overrideUnlocked = false) => {
+    if (!session || !activeConn) return;
+    const sql = (explicitSql ?? getActiveStatement()).trim();
+    if (!sql) return;
+
+    setRunning(true);
+    setExecError(null);
+    setExplainIr(null);
+    setDdlIr(null);
+
+    try {
+      const readOnlyGuard = overrideUnlocked ? false : !isSessionUnlocked;
+      const handle = await kovaApi.queryExecute({
+        sessionId: session.sessionId,
+        statement: sql,
+        opts: {
+          maxRows,
+          timeoutMs: 30_000,
+          readOnlyGuard,
+        },
+        approvalId,
+      });
+
+      setActiveExecId(handle.executionId);
+      setResultPage(handle.initialPage ?? null);
+      setResultMeta({
+        durationMs: handle.durationMs,
+        affectedRows: handle.affectedRows,
+      });
+      setHistory((prev) => [sql, ...prev.filter((h) => h !== sql)].slice(0, 25));
+    } catch (err) {
+      if (err instanceof KovaRpcError && err.isApprovalRequired && err.approvalId) {
+        // Trigger TrustedApprovalModal flow and replay with approvalId once decided
+        const decision = await waitForApprovalDecision(err.approvalId);
+        if (decision === "approved") {
+          await executeStatement(sql, err.approvalId, overrideUnlocked);
+          return;
+        }
+        setExecError({
+          message: "Query execution denied in Trusted Approval Modal.",
+          isReadOnlyLocked: false,
+        });
+      } else if (err instanceof KovaRpcError && err.isReadOnlyLocked) {
+        setExecError({ message: err.message, isReadOnlyLocked: true });
+      } else {
+        setExecError({
+          message: err instanceof Error ? err.message : String(err),
+          isReadOnlyLocked: false,
+        });
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleUnlockSession = async (retryLast = false) => {
+    if (!session) return;
+    try {
+      const updated = await kovaApi.querySessionUnlock(session.sessionId, 300);
+      setSession(updated);
+      setExecError(null);
+      pushToast(
+        "warn",
+        `${updated.envTier.toUpperCase()} Write Access Unlocked (5m)`,
+        "Mutations remain audited and high-risk statements still require Trusted Approval.",
+      );
+      if (retryLast) {
+        await executeStatement(undefined, undefined, true);
+      }
+    } catch (err) {
+      pushToast("err", "Unlock failed", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRelockReadOnly = async () => {
+    if (!activeConn || !session) return;
+    try {
+      await kovaApi.querySessionClose(session.sessionId);
+      const reopened = await kovaApi.querySessionOpen(activeConn.id, "readOnly");
+      setSession(reopened);
+      pushToast("ok", "Session re-locked to Read-Only");
+    } catch (err) {
+      pushToast("err", "Re-lock failed", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExplain = async () => {
+    if (!session) return;
+    const sql = getActiveStatement();
+    if (!sql) return;
+    setRunning(true);
+    setExecError(null);
+    try {
+      const ir = await kovaApi.queryExplain(session.sessionId, sql);
+      setExplainIr(ir);
+    } catch (err) {
+      setExecError({
+        message: err instanceof Error ? err.message : String(err),
+        isReadOnlyLocked: false,
+      });
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!activeExecId) return;
+    try {
+      await kovaApi.queryCancel(activeExecId);
+      pushToast("warn", "Cancellation sent to driver");
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTx = async (op: "begin" | "commit" | "rollback") => {
+    if (!session) return;
+    try {
+      const res = await kovaApi.queryTx(session.sessionId, op);
+      setSession((prev) => (prev ? { ...prev, txState: res.txState } : prev));
+      pushToast("info", `Transaction ${op.toUpperCase()}`, `State: ${res.txState}`);
+    } catch (err) {
+      pushToast("err", `TX ${op} failed`, err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleFetchNextPage = async (cursor: string) => {
+    if (!activeExecId) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = await kovaApi.queryFetchPage(activeExecId, cursor, maxRows);
+      setResultPage((prev) =>
+        prev
+          ? {
+              ...nextPage,
+              rows: [...prev.rows, ...nextPage.rows],
+            }
+          : nextPage,
+      );
+    } catch (err) {
+      pushToast("err", "Fetch next page failed", err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleExport = async (format: ExportFormat) => {
+    if (!activeExecId) return;
+    try {
+      const art = await kovaApi.queryExportArtifact(activeExecId, format);
+      setExportedArtifacts((prev) => [art, ...prev]);
+      await syncSnapshot();
+      pushToast("ok", `Exported ${format.toUpperCase()} artifact`, art.path);
+    } catch (err) {
+      pushToast("err", "Export failed", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePreviewTableRows = (tableName: string) => {
+    const quoted = tableName.includes(".") ? tableName : `"${tableName}"`;
+    const sql = `SELECT * FROM ${quoted} LIMIT 200;`;
+    setStatement(sql);
+    void executeStatement(sql);
+  };
+
+  const handleInspectTableDdl = async (tableName: string) => {
+    if (!activeConn) return;
+    try {
+      const res = await kovaApi.moduleRunTask<{ ddl?: string; sql?: string }>({
+        moduleId: "kova-db",
+        taskId: "table_ddl",
+        scope: activeScope,
+        input: { connectionId: activeConn.id, table: tableName },
+      });
+      const ddlText = res.ddl || res.sql || JSON.stringify(res, null, 2);
+      setDdlIr({
+        kind: "codeText",
+        content: ddlText,
+        language: "sql",
+        filePath: `${activeConn.name}/${tableName}.sql`,
+        startLine: 1,
+        totalLines: ddlText.split("\n").length,
+        truncated: false,
+      });
+    } catch (err) {
+      // Fallback for MySQL/PG where table_ddl helper suggests SHOW CREATE TABLE
+      if (activeConn.driver === "mysql") {
+        const sql = `SHOW CREATE TABLE \`${tableName}\`;`;
+        setStatement(sql);
+        void executeStatement(sql);
+      } else {
+        pushToast("warn", "DDL inspection note", err instanceof Error ? err.message : String(err));
+      }
+    }
+  };
+
+  const handleInspectRedisKey = (node: SchemaNode) => {
+    const meta = (node.metadata && typeof node.metadata === "object" && !Array.isArray(node.metadata)
+      ? node.metadata
+      : {}) as Record<string, JsonValue>;
+    const keyType = String(meta.type ?? "string").toLowerCase();
+    const keyName = String(meta.key ?? node.name);
+    let cmd = `GET ${keyName}`;
+    if (keyType === "hash") cmd = `HGETALL ${keyName}`;
+    else if (keyType === "list") cmd = `LRANGE ${keyName} 0 100`;
+    else if (keyType === "set") cmd = `SMEMBERS ${keyName}`;
+    else if (keyType === "zset") cmd = `ZRANGE ${keyName} 0 100 WITHSCORES`;
+    setStatement(cmd);
+    void executeStatement(cmd);
+  };
+
+  const updateAutocomplete = (text: string, cursorPos: number) => {
+    const before = text.slice(0, cursorPos);
+    const match = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(before);
+    if (!match || match[1].length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    const token = match[1].toLowerCase();
+    const pool = activeConn?.driver === "redis" ? [...REDIS_COMMANDS, ...symbols] : [...symbols, ...SQL_KEYWORDS];
+    const matches = pool
+      .filter((s) => s.toLowerCase().startsWith(token) && s.toLowerCase() !== token)
+      .slice(0, 7);
+    setSuggestions(matches);
+  };
+
+  const acceptSuggestion = (word: string) => {
+    const el = editorRef.current;
+    if (!el) return;
+    const pos = el.selectionStart;
+    const before = statement.slice(0, pos).replace(/[A-Za-z_][A-Za-z0-9_]*$/, word);
+    const after = statement.slice(pos);
+    setStatement(before + after);
+    setSuggestions([]);
+    window.setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+    }, 0);
+  };
+
+  const startVerticalResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    document.body.classList.add("is-resizing");
+    const rect = container.getBoundingClientRect();
+
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientY - rect.top) / rect.height) * 100;
+      setTopHeightPct(Math.max(20, Math.min(72, pct)));
+    };
+    const onUp = () => {
+      document.body.classList.remove("is-resizing");
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const renderSchemaNode = (node: SchemaNode, depth: number) => {
+    const isOpen = Boolean(expandedNodes[node.id]);
+    const children = childrenByNode[node.id] ?? [];
+    const isTableLike = ["table", "view", "materializedView"].includes(node.kind.toLowerCase());
+    const isRedisKey = node.kind.toLowerCase() === "key";
+    const meta = (node.metadata && typeof node.metadata === "object" && !Array.isArray(node.metadata)
+      ? node.metadata
+      : {}) as Record<string, JsonValue>;
+
+    return (
+      <div key={node.id}>
+        <div
+          className="ir-tree-row"
+          style={{ paddingLeft: depth * 12 + 4, cursor: "pointer" }}
+          onClick={() => (isRedisKey ? handleInspectRedisKey(node) : void toggleTreeNode(node))}
+        >
+          {node.hasChildren ? (
+            isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />
+          ) : (
+            <span style={{ width: 12 }} />
+          )}
+          <span
+            className="mono"
+            style={{
+              flex: 1,
+              fontSize: 11.5,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+            title={`${node.name} (${node.kind})`}
+          >
+            {node.name}
+          </span>
+          {meta.type && <span className="badge" style={{ fontSize: 9.5 }}>{String(meta.type)}</span>}
+          {meta.ttl !== undefined && Number(meta.ttl) >= 0 && (
+            <span className="badge badge-warn" style={{ fontSize: 9.5 }}>
+              TTL {String(meta.ttl)}s
+            </span>
+          )}
+          {isTableLike && (
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                style={{ padding: "1px 4px" }}
+                title="Preview top 200 rows"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handlePreviewTableRows(node.name);
+                }}
+              >
+                <Table2 size={11} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                style={{ padding: "1px 4px" }}
+                title="Inspect CREATE TABLE DDL"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleInspectTableDdl(node.name);
+                }}
+              >
+                <Code2 size={11} />
+              </button>
+            </>
+          )}
+        </div>
+        {loadingNode === node.id && (
+          <div style={{ paddingLeft: (depth + 1) * 12 + 16, fontSize: 11, color: "var(--text-muted)" }}>
+            Loading…
+          </div>
+        )}
+        {isOpen && children.map((child) => renderSchemaNode(child, depth + 1))}
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
+      {/* Left Sidebar: Connections + Candidates + Schema/Key Browser */}
+      <aside
+        style={{
+          width: 288,
+          minWidth: 250,
+          borderRight: "1px solid var(--border-subtle)",
+          background: "var(--bg-surface)",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        <div className="panel-header">
+          <span className="panel-title">
+            <Database size={14} style={{ color: "var(--accent)" }} />
+            Connections
+          </span>
+          <div className="ir-toolbar-group">
+            <button
+              type="button"
+              className="btn btn-xs"
+              disabled={discovering}
+              onClick={() => void handleDiscoverLocal()}
+              title="Auto-discover local DBs from compose.yaml / .env / .sqlite"
+            >
+              <Sparkles size={11} />
+              Discover
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              onClick={() => openConnectionModal()}
+            >
+              <Plus size={11} />
+              New
+            </button>
+          </div>
+        </div>
+
+        <div style={{ padding: 8, overflow: "auto", maxHeight: "42%", borderBottom: "1px solid var(--border-subtle)" }}>
+          {connections.length === 0 ? (
+            <div className="empty-state" style={{ padding: 14 }}>
+              <span style={{ fontSize: 12 }}>No connections yet.</span>
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                onClick={() => openConnectionModal()}
+              >
+                + New Connection
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              {connections.map((conn) => {
+                const active = conn.id === activeConnId;
+                return (
+                  <div
+                    key={conn.id}
+                    onClick={() => void selectConnection(conn)}
+                    style={{
+                      padding: "7px 8px",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      background: active ? "var(--accent-soft)" : "var(--bg-elevated)",
+                      border: `1px solid ${
+                        active
+                          ? "var(--accent-border)"
+                          : conn.envTier === "prod"
+                            ? "var(--env-prod-border)"
+                            : "var(--border-subtle)"
+                      }`,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <span
+                          className={`status-dot ${
+                            conn.health === "healthy"
+                              ? "ok"
+                              : conn.health === "unreachable"
+                                ? "err"
+                                : "muted"
+                          }`}
+                        />
+                        <strong
+                          style={{
+                            fontSize: 12,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {conn.name}
+                        </strong>
+                      </span>
+                      <span className={`badge badge-env-${conn.envTier}`} style={{ fontSize: 10 }}>
+                        {conn.envTier}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        marginTop: 4,
+                        fontSize: 11,
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      <span className="mono">{conn.driver}</span>
+                      <div className="ir-toolbar-group">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          style={{ padding: "1px 4px" }}
+                          title="Test connection"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void kovaApi
+                              .connectionTest(conn.id)
+                              .then((res) => {
+                                pushToast(
+                                  res.healthy ? "ok" : "err",
+                                  res.healthy ? `${conn.name} Healthy` : `${conn.name} Unreachable`,
+                                  res.details.latencyMs ? `${res.details.latencyMs} ms` : undefined,
+                                );
+                                return syncSnapshot();
+                              })
+                              .catch((err) =>
+                                pushToast("err", "Test failed", err instanceof Error ? err.message : String(err)),
+                              );
+                          }}
+                        >
+                          <PlugZap size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          style={{ padding: "1px 4px", color: "var(--err)" }}
+                          title="Remove connection"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void kovaApi.connectionRemove(conn.id).then(() => {
+                              if (activeConnId === conn.id) {
+                                setActiveConnId(null);
+                                setSession(null);
+                              }
+                              return syncSnapshot();
+                            });
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {candidates.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginBottom: 4 }}>
+                Discovered Local Candidates ({candidates.length})
+              </div>
+              {candidates.map((cand, idx) => (
+                <div
+                  key={`${cand.name}-${idx}`}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 6,
+                    padding: "5px 7px",
+                    marginBottom: 4,
+                    borderRadius: 5,
+                    background: "var(--bg-inset)",
+                    border: "1px dashed var(--border-default)",
+                    fontSize: 11.5,
+                  }}
+                >
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <strong>{cand.name}</strong> ({cand.driver})
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    onClick={() => openConnectionModal(cand)}
+                  >
+                    Promote
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Schema / Redis Key Tree */}
+        <div className="panel-header" style={{ padding: "7px 10px" }}>
+          <span className="panel-title" style={{ fontSize: 12 }}>
+            {activeConn?.driver === "redis" ? "Redis Key Tree (SCAN)" : "Schema Explorer"}
+          </span>
+          <div className="ir-toolbar-group">
+            {activeConn?.driver === "redis" && (
+              <select
+                className="select select-sm"
+                style={{ width: 68, padding: "2px 4px" }}
+                value={redisDb}
+                onChange={(e) => {
+                  const nextDb = Number(e.target.value);
+                  setRedisDb(nextDb);
+                  void executeStatement(`SELECT ${nextDb}`);
+                }}
+              >
+                {Array.from({ length: 16 }, (_, i) => (
+                  <option key={i} value={i}>
+                    DB {i}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              disabled={!session}
+              onClick={() =>
+                session &&
+                void kovaApi.querySchemaTree(session.sessionId).then((r) => {
+                  setRootNodes(r.nodes);
+                  setChildrenByNode({});
+                  setExpandedNodes({});
+                })
+              }
+              title="Refresh schema tree"
+            >
+              <RefreshCw size={11} />
+            </button>
+          </div>
+        </div>
+
+        <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 6 }}>
+          {openingSession ? (
+            <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)" }}>
+              Opening query session…
+            </div>
+          ) : !session ? (
+            <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)" }}>
+              Select or create a connection to browse tables, columns, or Redis keys.
+            </div>
+          ) : rootNodes.length === 0 ? (
+            <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)" }}>
+              No objects returned. Run a query or create a table.
+            </div>
+          ) : (
+            rootNodes.map((node) => renderSchemaNode(node, 0))
+          )}
+        </div>
+      </aside>
+
+      {/* Right Main Area: Environment Guard + Resizable SQL/Redis Console & Results */}
+      <div
+        ref={splitContainerRef}
+        style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}
+      >
+        {/* High-Visibility Staging / Prod Guardrail Bar */}
+        {activeConn && isProtectedTier && (
+          <div className={`env-guard-banner ${activeConn.envTier}`} data-testid="db-env-guard-banner">
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              {isSessionUnlocked ? <Unlock size={14} /> : <Lock size={14} />}
+              <strong>
+                {activeConn.envTier.toUpperCase()} · {activeConn.name}
+              </strong>
+              <span>
+                {isSessionUnlocked
+                  ? `Temporary Write Unlock active (${unlockRemainingSecs}s remaining · Audited)`
+                  : "Read-Only Lock Active — SELECT / EXPLAIN allowed; mutations blocked until unlocked."}
+              </span>
+            </div>
+            <div className="ir-toolbar-group">
+              {!isSessionUnlocked ? (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-warn"
+                  onClick={() => void handleUnlockSession(false)}
+                >
+                  <Unlock size={11} />
+                  Unlock Write (5m)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => void handleRelockReadOnly()}
+                >
+                  <Lock size={11} />
+                  Re-Lock Read-Only
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Top Console Pane */}
+        <div
+          style={{
+            height: `${topHeightPct}%`,
+            minHeight: 140,
+            display: "flex",
+            flexDirection: "column",
+            background: "var(--bg-surface)",
+          }}
+        >
+          <div className="ir-toolbar">
+            <div className="ir-toolbar-group">
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                disabled={!session || running}
+                onClick={() => void executeStatement()}
+                title="Run full or selected query (⌘/Ctrl+Enter)"
+              >
+                <Play size={12} />
+                Run (⌘↵)
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={!session || running}
+                onClick={() => void handleExplain()}
+              >
+                <FileSearch size={12} />
+                EXPLAIN
+              </button>
+              {running && activeExecId && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-danger"
+                  onClick={() => void handleCancel()}
+                >
+                  <Square size={11} />
+                  Cancel
+                </button>
+              )}
+
+              {/* Explicit Transaction Controls (SQL engines) */}
+              {activeConn && activeConn.driver !== "redis" && session && (
+                <>
+                  <span style={{ width: 1, height: 16, background: "var(--border-default)" }} />
+                  {session.txState !== "active" ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => void handleTx("begin")}
+                    >
+                      Begin TX
+                    </button>
+                  ) : (
+                    <>
+                      <span className="badge badge-warn">TX ACTIVE</span>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        onClick={() => void handleTx("commit")}
+                      >
+                        Commit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-danger"
+                        onClick={() => void handleTx("rollback")}
+                      >
+                        Rollback
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="ir-toolbar-group">
+              <select
+                className="select select-sm"
+                style={{ width: 96, padding: "2px 6px" }}
+                value={maxRows}
+                onChange={(e) => setMaxRows(Number(e.target.value))}
+                title="Default row cap per page"
+              >
+                <option value={50}>50 rows</option>
+                <option value={200}>200 rows</option>
+                <option value={500}>500 rows</option>
+              </select>
+
+              <div style={{ position: "relative" }}>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => setHistoryOpen((o) => !o)}
+                >
+                  <History size={12} />
+                  History ({history.length})
+                </button>
+                {historyOpen && (
+                  <div
+                    className="panel"
+                    style={{
+                      position: "absolute",
+                      right: 0,
+                      top: "100%",
+                      marginTop: 4,
+                      width: 340,
+                      maxHeight: 240,
+                      overflow: "auto",
+                      zIndex: 50,
+                      boxShadow: "var(--shadow-modal)",
+                      padding: 6,
+                    }}
+                  >
+                    {history.length === 0 ? (
+                      <div style={{ padding: 8, fontSize: 12, color: "var(--text-muted)" }}>
+                        No query history yet.
+                      </div>
+                    ) : (
+                      history.map((item, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          className="nav-item mono"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() => {
+                            setStatement(item);
+                            setHistoryOpen(false);
+                          }}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {item}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {activeExecId && resultPage && (
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => void handleExport("csv")}
+                  title="Export result as CSV Artifact"
+                >
+                  <Download size={11} />
+                  Export
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Lightweight SQL / Redis Controlled Input Area with Schema Autocomplete */}
+          <div style={{ flex: 1, minHeight: 0, position: "relative", display: "flex" }}>
+            <textarea
+              ref={editorRef}
+              className="mono"
+              spellCheck={false}
+              value={statement}
+              placeholder={
+                activeConn?.driver === "redis"
+                  ? "Enter Redis command (e.g. SCAN 0 COUNT 50, GET mykey, INFO)…"
+                  : "Enter SQL query (⌘/Ctrl+Enter to run full or highlighted selection)…"
+              }
+              onChange={(e) => {
+                setStatement(e.target.value);
+                updateAutocomplete(e.target.value, e.target.selectionStart);
+              }}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void executeStatement();
+                } else if (e.key === "Tab" && suggestions.length > 0) {
+                  e.preventDefault();
+                  acceptSuggestion(suggestions[0]);
+                } else if (e.key === "Escape") {
+                  setSuggestions([]);
+                }
+              }}
+              style={{
+                flex: 1,
+                width: "100%",
+                resize: "none",
+                border: "none",
+                outline: "none",
+                padding: "10px 12px",
+                background: "var(--bg-inset)",
+                color: "var(--text-primary)",
+                fontSize: 12.5,
+                lineHeight: 1.55,
+              }}
+            />
+
+            {suggestions.length > 0 && (
+              <div
+                className="panel"
+                style={{
+                  position: "absolute",
+                  left: 14,
+                  bottom: 10,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "4px 6px",
+                  boxShadow: "var(--shadow-modal)",
+                  zIndex: 20,
+                }}
+              >
+                <Search size={11} style={{ color: "var(--text-muted)" }} />
+                {suggestions.map((word) => (
+                  <button
+                    key={word}
+                    type="button"
+                    className="btn btn-xs mono"
+                    onClick={() => acceptSuggestion(word)}
+                  >
+                    {word}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="split-handle-h" onMouseDown={startVerticalResize} />
+
+        {/* Bottom Results Area */}
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: "auto",
+            padding: 12,
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          {execError && (
+            <div
+              className="panel"
+              style={{
+                padding: "10px 12px",
+                borderColor: execError.isReadOnlyLocked ? "var(--warn-border)" : "var(--err-border)",
+                background: execError.isReadOnlyLocked ? "var(--warn-soft)" : "var(--err-soft)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <span style={{ color: execError.isReadOnlyLocked ? "var(--warn)" : "var(--err)", fontSize: 12.5 }}>
+                {execError.message}
+              </span>
+              {execError.isReadOnlyLocked && session && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-warn"
+                  onClick={() => void handleUnlockSession(true)}
+                >
+                  <Unlock size={11} />
+                  Unlock 5m & Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {resultMeta && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+              <span className="badge badge-ok">
+                <Clock size={11} />
+                {resultMeta.durationMs} ms
+              </span>
+              {resultMeta.affectedRows !== undefined && (
+                <span className="badge">{resultMeta.affectedRows} row(s) affected</span>
+              )}
+              {activeConn && (
+                <span className={`badge badge-env-${activeConn.envTier}`}>
+                  {activeConn.name} ({activeConn.driver})
+                </span>
+              )}
+            </div>
+          )}
+
+          {explainIr && <RenderIrView ir={explainIr} />}
+          {ddlIr && <RenderIrView ir={ddlIr} />}
+
+          {resultPage ? (
+            activeConn?.driver === "redis" &&
+            resultPage.columns.length === 1 &&
+            resultPage.rows.length === 1 &&
+            typeof resultPage.rows[0][0] === "object" ? (
+              <TreeJsonView title="Redis Result" root={resultPage.rows[0][0]} />
+            ) : (
+              <DataTableView
+                title={`${activeConn?.name ?? "Query"} Result`}
+                page={resultPage}
+                sortable
+                filterable
+                loadingMore={loadingMore}
+                onFetchPage={(cursor) => void handleFetchNextPage(cursor)}
+                onExport={(fmt) => void handleExport(fmt)}
+              />
+            )
+          ) : (
+            !explainIr &&
+            !ddlIr &&
+            !execError && (
+              <div className="empty-state">
+                <Database size={26} />
+                <span>Execute a SQL or Redis command to inspect results, EXPLAIN plans, or export Artifacts.</span>
+              </div>
+            )
+          )}
+
+          {exportedArtifacts.length > 0 && (
+            <ArtifactListView
+              title="Exported Query Artifacts"
+              artifacts={exportedArtifacts}
+              onPreviewArtifact={(art) =>
+                void kovaApi
+                  .modulePreview(art.path, activeScope, art.mime)
+                  .then((ir) => setQuickPreview({ title: art.path.split(/[\\/]/).pop() || art.id, ir }))
+              }
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,44 +1,78 @@
-# Build & dependencies
-/target
-/node_modules
-/dist
-/src-tauri/target
-/src-tauri/gen
-/src-tauri/binaries
-/src-tauri/.tauri.package.override.json
+# =============================================================================
+# Kova v2 .gitignore
+# 原则：不包含私有内容、构建产物与缓存、以及文档内容
+# =============================================================================
 
-# OS & editor
-.DS_Store
-*.swp
-*.swo
-
-# Local runtime/test artifacts
-/.kova-test-home
-/evidence
-
-# Local configuration and private data
+# --- Private content, secrets, local configs & AI assistant local files ---
 .env
 .env.*
-.aws/
-.ssh/
-.idea/
-.vscode/
-.anvil/
-.anvil-data/
-*.log
 *.pem
 *.key
-
-# Development notes, assistant settings and test suites
-/docs/
-/.codex/
-/.agents/
+*.p12
+*.pfx
+*.crt
+*.secret
+*.vault
+*.vault.*
+.ssh/
+.aws/
+.kube/
+.kova/
+.kova-data/
+.kova-test-home/
+.idea/
+.vscode/
+.zed/
 /.claude/
+/.codex/
 /.cursor/
+/.agents/
 /.mcp.json
 AGENTS.md
 CLAUDE.md
-**/tests/
-**/__tests__/
-*.test.*
-*.spec.*
+
+# --- Build artifacts & caches (Rust / Node / Tauri / Python / OS) ---
+/target/
+**/target/
+node_modules/
+dist/
+build/
+.vite/
+.turbo/
+.cache/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/binaries/
+*.tauri.package.override.json
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.log
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.tmp
+*.bak
+/evidence/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+
+# --- Internal documentation & office/document binaries ---
+/docs/
+*.docx
+*.doc
+*.xlsx
+*.xls
+*.pptx
+*.ppt
+*.pdf
+*.rtf
+*.odt
